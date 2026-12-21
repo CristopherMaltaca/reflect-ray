@@ -1,6 +1,8 @@
 [package]
-name = "sketchup-ffi"
+name = "sketchup-bridge"
 version.workspace = true
 edition.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
+[dependencies]
+scene-graph = { path = "../../01-core/scene-graph" }

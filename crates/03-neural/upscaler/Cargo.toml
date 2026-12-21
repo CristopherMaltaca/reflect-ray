@@ -2,3 +2,5 @@
 name = "upscaler"
 version.workspace = true
 edition.workspace = true
+[dependencies]
+protocol = { path = "../../01-core/protocol" }

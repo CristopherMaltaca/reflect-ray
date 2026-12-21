@@ -5,3 +5,10 @@ edition.workspace = true
 [[bin]]
 name = "render-daemon"
 path = "src/main.rs"
+[dependencies]
+scene-graph = { path = "../../01-core/scene-graph" }
+protocol = { path = "../../01-core/protocol" }
+path-tracer = { path = "../../02-engine/path-tracer" }
+denoiser = { path = "../../03-neural/denoiser" }
+anyhow.workspace = true
+serde_json.workspace = true

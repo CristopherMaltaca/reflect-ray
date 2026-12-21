@@ -1,8 +1,0 @@
-[package]
-name = "gpu-context"
-version.workspace = true
-edition.workspace = true
-[dependencies]
-wgpu.workspace = true
-anyhow.workspace = true
-pollster.workspace = true

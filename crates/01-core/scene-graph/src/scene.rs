@@ -1,6 +1,7 @@
 use anyhow::{ensure, Result};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use crate::contracts::SceneId;
 use std::path::Path;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -29,6 +30,9 @@ pub struct Camera {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Scene {
+    /// Optional stable project identifier; absent in legacy scene JSON.
+    #[serde(default)]
+    pub scene_id: Option<SceneId>,
     pub materials: Vec<Material>,
     pub triangles: Vec<Triangle>,
     #[serde(default)]
@@ -212,6 +216,7 @@ impl Scene {
         quad([a, y, z], [a, y, c], [a, b, c], [a, b, z], 3);
         quad([x, b, z], [a, b, z], [a, b, c], [x, b, c], 3);
         Self {
+            scene_id: Some(SceneId("cornell-default".into())),
             materials,
             triangles,
             spheres: vec![Sphere {
@@ -322,6 +327,7 @@ impl Scene {
         push_box(&mut triangles, [2.37,1.42,-2.85],[2.46,2.52,-2.78],2);
 
         Self {
+            scene_id: Some(SceneId("bedroom-test".into())),
             materials,
             triangles,
             spheres: vec![],

@@ -9,3 +9,5 @@ wgpu.workspace = true
 anyhow.workspace = true
 bytemuck.workspace = true
 pollster.workspace = true
+[dev-dependencies]
+naga.workspace = true

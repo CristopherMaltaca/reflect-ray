@@ -1,12 +1,13 @@
 pub use protocol::Aovs;
 use rayon::prelude::*;
 
-/// Implement this interface for OIDN or an ONNX model.
-pub trait Denoiser: Send + Sync {
+/// Boundary for image reconstruction implementations. Bilateral is the existing MVP implementation.
+pub trait DenoiserBackend: Send + Sync {
     fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]>;
 }
+pub use DenoiserBackend as Denoiser;
 pub struct Bilateral;
-impl Denoiser for Bilateral {
+impl DenoiserBackend for Bilateral {
     fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]> {
         let w = input.width as usize;
         let h = input.height as usize;
