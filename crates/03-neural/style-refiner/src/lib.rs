@@ -23,7 +23,11 @@ pub fn refine(image: &RgbaImage) -> Result<RgbaImage> {
     refine_with_custom_endpoint(image, &endpoint)
 }
 
-fn refine_with_cloudflare(image: &RgbaImage, account_id: &str, api_token: &str) -> Result<RgbaImage> {
+fn refine_with_cloudflare(
+    image: &RgbaImage,
+    account_id: &str,
+    api_token: &str,
+) -> Result<RgbaImage> {
     let model = std::env::var("CLOUDFLARE_IMAGE_MODEL")
         .unwrap_or_else(|_| "@cf/black-forest-labs/flux-2-klein-4b".to_string());
     let prompt = std::env::var("ARCHVIZ_REFINE_PROMPT").unwrap_or_else(|_| {
@@ -50,17 +54,28 @@ fn refine_with_cloudflare(image: &RgbaImage, account_id: &str, api_token: &str) 
     let mut body = Vec::new();
     append_form_field(&mut body, boundary, "prompt", prompt.as_bytes());
     append_image_file(&mut body, boundary, "input_image_0", &png);
-    append_form_field(&mut body, boundary, "width", image.width().to_string().as_bytes());
-    append_form_field(&mut body, boundary, "height", image.height().to_string().as_bytes());
+    append_form_field(
+        &mut body,
+        boundary,
+        "width",
+        image.width().to_string().as_bytes(),
+    );
+    append_form_field(
+        &mut body,
+        boundary,
+        "height",
+        image.height().to_string().as_bytes(),
+    );
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
 
-    let url = format!(
-        "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
-    );
+    let url = format!("https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}");
     let response = match ureq::post(&url)
         .timeout(std::time::Duration::from_secs(180))
         .set("Authorization", &format!("Bearer {api_token}"))
-        .set("Content-Type", &format!("multipart/form-data; boundary={boundary}"))
+        .set(
+            "Content-Type",
+            &format!("multipart/form-data; boundary={boundary}"),
+        )
         .send_bytes(&body)
     {
         Ok(response) => response,
@@ -79,7 +94,10 @@ fn refine_with_cloudflare(image: &RgbaImage, account_id: &str, api_token: &str) 
         .context("Cloudflare não retornou result.image")?;
     let bytes = STANDARD.decode(encoded)?;
     let result = image::load_from_memory(&bytes)?.into_rgba8();
-    anyhow::ensure!(result.width() > 0 && result.height() > 0, "Cloudflare retornou imagem vazia");
+    anyhow::ensure!(
+        result.width() > 0 && result.height() > 0,
+        "Cloudflare retornou imagem vazia"
+    );
     Ok(result)
 }
 
@@ -95,10 +113,8 @@ fn append_form_field(body: &mut Vec<u8>, boundary: &str, name: &str, value: &[u8
 fn append_image_file(body: &mut Vec<u8>, boundary: &str, name: &str, value: &[u8]) {
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
-        format!(
-            "Content-Disposition: form-data; name=\"{name}\"; filename=\"render.png\"\r\n"
-        )
-        .as_bytes(),
+        format!("Content-Disposition: form-data; name=\"{name}\"; filename=\"render.png\"\r\n")
+            .as_bytes(),
     );
     body.extend_from_slice(b"Content-Type: image/png\r\n\r\n");
     body.extend_from_slice(value);

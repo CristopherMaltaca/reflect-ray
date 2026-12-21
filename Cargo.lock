@@ -4187,6 +4187,7 @@ version = "0.1.0"
 dependencies = [
  "scene-graph",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

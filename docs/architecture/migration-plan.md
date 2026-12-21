@@ -17,3 +17,11 @@
 4. Migrar execução GPU/denoise do caminho CLI para `RendererBackend` e cobrir com backend fake.
 5. Definir e medir transporte de frames CPU/memória compartilhada em Windows, Linux e macOS.
 6. Só então avaliar BVH, tiled rendering, OIDN/ONNX e interoperação GPU usando benchmarks e critérios de plataforma.
+
+## Situação do P0
+
+Os contratos `SceneGraph` e `protocol` coexistem com os tipos do MVP. Não há conversão automática entre eles. A execução do fluxo visual completo no app continua pendente da integração futura com o daemon. A versão de protocolo e os metadados não implementam transporte nem garantem interoperabilidade até o handshake ser desenvolvido.
+
+## Auditoria inicial
+
+A referência `ee68966` continha nove crates ativos, `Cargo.lock` e mudanças de arquivos ausentes no Git. O primeiro `cargo check --workspace --offline` falhou porque o contrato `protocol::Aovs`, importado pelo path tracer e denoiser, estava ausente. `thiserror` e `tracing` estavam declarados apenas em workspace.dependencies e foram removidos dali. O `Scene` legado concentra tipos de cena do MVP em paralelo com `SceneDocument`, sem conversão implementada. A interface ativa usa mock, enquanto o viewport MVP existe como código preservado e não conectado. A auditoria dos manifests não encontrou ciclos ou dependências de GPU no Core. O risco principal de migração continua sendo a conversão dos dados legados e a restauração do fluxo completo na UI.

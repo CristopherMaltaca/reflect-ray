@@ -1,11 +1,24 @@
 use crate::state::ipc_client::MockIpcClient;
-use gpui::{div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Window, WindowBounds, WindowOptions};
+use gpui::{
+    div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Window, WindowBounds,
+    WindowOptions,
+};
 use protocol::{RenderCommand, RenderId, RenderIpc, RenderRequest, RenderSettings};
 
-struct StudioView { ipc: MockIpcClient, next_id: u64, status: String }
+struct StudioView {
+    ipc: MockIpcClient,
+    next_id: u64,
+    status: String,
+}
 
 impl StudioView {
-    fn new() -> Self { Self { ipc: MockIpcClient::default(), next_id: 1, status: "Mock local pronto (sem GPU)".into() } }
+    fn new() -> Self {
+        Self {
+            ipc: MockIpcClient::default(),
+            next_id: 1,
+            status: "Mock local pronto (sem GPU)".into(),
+        }
+    }
 
     fn start(&mut self, cx: &mut Context<Self>) {
         let id = RenderId(format!("mock-{}", self.next_id));
@@ -13,18 +26,36 @@ impl StudioView {
         let command = RenderCommand::Start(RenderRequest {
             render_id: id,
             scene_id: scene_graph::contracts::SceneId("mock-scene".into()),
-            settings: RenderSettings { width: 640, height: 400, samples_per_pixel: 1, seed: 0 },
+            camera_id: scene_graph::contracts::CameraId("default".into()),
+            settings: RenderSettings {
+                width: 640,
+                height: 400,
+                samples_per_pixel: 1,
+                seed: 0,
+                max_bounces: 2,
+                denoise: false,
+                upscale: false,
+            },
         });
         match self.ipc.send(command) {
             Ok(()) => {
                 while let Ok(Some(event)) = self.ipc.try_recv() {
                     self.status = match event {
                         protocol::RenderEvent::Accepted { .. } => "Render mock aceito".into(),
-                        protocol::RenderEvent::Progress { progress, .. } => format!("Progresso mock: {:.0}%", progress.fraction * 100.0),
+                        protocol::RenderEvent::Progress { progress, .. } => {
+                            format!("Progresso mock: {:.0}%", progress.fraction * 100.0)
+                        }
                         protocol::RenderEvent::Completed { .. } => "Render mock concluído".into(),
                         protocol::RenderEvent::Cancelled { .. } => "Render mock cancelado".into(),
-                        protocol::RenderEvent::Failed { error, .. } => format!("Falha: {}", error.message),
+                        protocol::RenderEvent::Failed { error, .. } => {
+                            format!("Falha: {}", error.message)
+                        }
                         protocol::RenderEvent::FrameReady { .. } => "Frame mock recebido".into(),
+                        protocol::RenderEvent::Ready { .. } => "Daemon pronto".into(),
+                        protocol::RenderEvent::Pong { .. } => "Daemon respondeu".into(),
+                        protocol::RenderEvent::Status { status, .. } => {
+                            format!("Estado: {status:?}")
+                        }
                     };
                 }
             }
@@ -49,7 +80,14 @@ impl Render for StudioView {
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(900.0), px(500.0)), cx);
-        cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, |_, cx| cx.new(|_| StudioView::new())).detach();
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| StudioView::new()),
+        )
+        .detach();
         cx.activate(true);
     });
 }

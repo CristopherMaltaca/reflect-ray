@@ -1,13 +1,18 @@
 # Modelo de processos
 
-## Estado preparado
+O studio-app supervisionará o daemon e tratará interface, configuração e apresentação. O render-daemon tratará filas, GPU, reconstrução e cancelamento. Hoje a UI usa mock em processo e o daemon oferece CLI. A comunicação real ainda não existe.
 
-`studio-app` roda GPUI e usa a trait `RenderIpc`. `MockIpcClient` fornece eventos determinísticos dentro do processo para validar fluxo visual sem adaptador GPU, daemon externo ou pesos. `render-daemon` conserva os comandos CLI do MVP (`--generate-scene`, `--generate-bedroom`, `--render`) e a chamada síncrona existente ao path tracer.
+```mermaid
+sequenceDiagram
+    participant UI as studio-app
+    participant D as render-daemon futuro
+    UI->>D: handshake de versão
+    D-->>UI: Ready
+    UI->>D: Start e referência de cena
+    D-->>UI: Progress e FrameReady
+    D-->>UI: Completed
+```
 
-Ainda não existe transporte IPC entre processos: o mock do app não inicia o daemon. A próxima etapa deve definir enquadramento de mensagens, inicialização/reconexão do worker, logs e encerramento coordenado, sem alterar os tipos do protocolo sem bump de versão.
+O transporte deverá ser bidirecional, verificar versões, impor limites de mensagens antes da alocação, validar dados e restringir o acesso ao usuário local. Na desconexão, o supervisor deverá sinalizar falha, descartar resultados antigos por RenderId e reiniciar sob política limitada. Cancelamento é cooperativo e um trabalho cancelado não deve publicar novos resultados válidos.
 
-## Transporte de pixels futuro
-
-`FrameBufferMetadata` descreve dimensões, stride, formato e sequência. `FrameTransport::publish` transfere propriedade de bytes CPU. A primeira implementação real deve usar memória compartilhada mapeada pelo worker e consumida pela UI. O identificador do segmento e sincronização de slots pertencem ao transporte, não ao formato da cena. Interoperação zero-copy entre wgpu e UI fica adiada até medições e suporte por plataforma.
-
-Cancelamento é endereçado por `RenderId` com `RenderCommand::Cancel`; eventos terminais são `Cancelled`, `Completed` ou `Failed`. A semântica de corrida entre cancelamento e conclusão deve ser fixada antes do worker assíncrono.
+Named Pipes oferecem controle de acesso no Windows. Unix Domain Sockets oferecem permissões de arquivo em Unix. TCP local é portátil, mas requer autenticação local e proteção contra conexões de outros usuários. A escolha fica pendente até definir plataformas e requisitos de segurança. Nenhuma destas opções foi implementada.

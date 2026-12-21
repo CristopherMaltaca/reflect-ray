@@ -5,3 +5,5 @@ edition.workspace = true
 [dependencies]
 scene-graph = { path = "../scene-graph" }
 serde.workspace = true
+[dev-dependencies]
+serde_json.workspace = true

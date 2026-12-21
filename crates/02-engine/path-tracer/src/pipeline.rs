@@ -1,7 +1,7 @@
-use protocol::Aovs;
-use scene_graph::Scene;
 use anyhow::{anyhow, Result};
 use bytemuck::{Pod, Zeroable};
+use protocol::Aovs;
+use scene_graph::Scene;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -182,5 +182,3 @@ pub fn render(scene: &Scene, width: u32, height: u32, spp: u32) -> Result<Aovs> 
         normal: read(&staging[2])?,
     })
 }
-
-

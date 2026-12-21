@@ -1,5 +1,5 @@
-pub mod scene;
 pub mod contracts;
+pub mod scene;
 pub use scene::{Camera, Material, Scene, Sphere, Triangle};
 
 #[cfg(test)]

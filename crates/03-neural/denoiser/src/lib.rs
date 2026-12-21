@@ -53,5 +53,3 @@ pub fn display_image(hdr: &[[f32; 4]], w: u32, h: u32, exposure: f32) -> image::
     }
     out
 }
-
-

@@ -19,3 +19,7 @@ Versionar conversão Scene MVP → `SceneDocument`, definir unidades/eixos, esta
 ## Marco 4 — perfis de renderização e IA
 
 Medir resolução, AOVs, memória e latência antes de decidir BVH, tiles, OIDN/ONNX e upscaler local. Manter bibliotecas nativas isoladas em crates dedicados.
+
+## Resultado da fundação
+
+Os contratos SceneGraph e de protocolo, testes básicos e documentação de processo foram estabelecidos. A integração de UI, daemon e conversão do formato legado permanecem nas etapas seguintes. Alterações nos contratos exigem revisão conjunta.
