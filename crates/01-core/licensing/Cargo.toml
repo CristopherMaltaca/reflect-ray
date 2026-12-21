@@ -1,0 +1,4 @@
+[package]
+name = "licensing"
+version.workspace = true
+edition.workspace = true

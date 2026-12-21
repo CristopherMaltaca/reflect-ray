@@ -1,9 +1,10 @@
 #[cfg(feature = "desktop")]
-mod refine;
-#[cfg(feature = "desktop")]
+#[path = "views/viewport.rs"]
 mod ui;
 
-use archviz_hybrid::{denoiser, renderer, scene};
+use denoiser::{self, Denoiser};
+use path_tracer as renderer;
+use scene_graph::scene;
 
 fn load_local_env() {
     let Ok(contents) = std::fs::read_to_string(".env") else {
@@ -74,3 +75,6 @@ fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+
+

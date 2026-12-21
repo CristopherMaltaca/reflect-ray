@@ -1,0 +1,8 @@
+[package]
+name = "denoiser"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+protocol = { path = "../../01-core/protocol" }
+rayon.workspace = true
+image.workspace = true

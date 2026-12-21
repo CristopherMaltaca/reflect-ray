@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "accel-bvh"
+version = "0.1.0"
+
+[[package]]
 name = "accesskit"
 version = "0.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -168,27 +172,6 @@ name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
-
-[[package]]
-name = "archviz-hybrid"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "bytemuck",
- "futures-channel",
- "glam",
- "gpui",
- "gpui_platform",
- "image",
- "naga 0.19.2",
- "pollster 0.3.0",
- "rayon",
- "serde",
- "serde_json",
- "ureq",
- "wgpu 0.19.4",
-]
 
 [[package]]
 name = "arg_enum_proc_macro"
@@ -1111,6 +1094,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
 
 [[package]]
+name = "denoiser"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "protocol",
+ "rayon",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1880,6 +1872,15 @@ dependencies = [
  "presser",
  "thiserror 2.0.21",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "gpu-context"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pollster 0.3.0",
+ "wgpu 0.19.4",
 ]
 
 [[package]]
@@ -2979,6 +2980,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "licensing"
+version = "0.1.0"
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3922,6 +3927,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
+name = "path-tracer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "pollster 0.3.0",
+ "protocol",
+ "scene-graph",
+ "wgpu 0.19.4",
+]
+
+[[package]]
 name = "pathfinder_geometry"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4181,6 +4198,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "protocol"
+version = "0.1.0"
+
+[[package]]
 name = "pxfm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4434,6 +4455,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "render-daemon"
+version = "0.1.0"
+
+[[package]]
 name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4577,6 +4602,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "scene-graph"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4792,6 +4827,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
+name = "sketchup-ffi"
+version = "0.1.0"
+
+[[package]]
 name = "skrifa"
 version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4930,6 +4969,37 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "studio-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "denoiser",
+ "futures-channel",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "licensing",
+ "path-tracer",
+ "protocol",
+ "scene-graph",
+ "serde_json",
+ "style-refiner",
+ "ureq",
+]
+
+[[package]]
+name = "style-refiner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "image",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
@@ -5399,6 +5469,10 @@ name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
+
+[[package]]
+name = "upscaler"
+version = "0.1.0"
 
 [[package]]
 name = "ureq"

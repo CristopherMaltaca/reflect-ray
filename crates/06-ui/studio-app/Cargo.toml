@@ -1,0 +1,22 @@
+[package]
+name = "studio-app"
+version.workspace = true
+edition.workspace = true
+[features]
+default = ["desktop"]
+desktop = ["dep:gpui", "dep:gpui_platform", "dep:futures-channel"]
+[dependencies]
+scene-graph = { path = "../../01-core/scene-graph" }
+protocol = { path = "../../01-core/protocol" }
+licensing = { path = "../../01-core/licensing" }
+path-tracer = { path = "../../02-engine/path-tracer" }
+denoiser = { path = "../../03-neural/denoiser" }
+style-refiner = { path = "../../03-neural/style-refiner" }
+anyhow.workspace = true
+serde_json.workspace = true
+image.workspace = true
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", optional = true }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", features = ["font-kit", "wayland", "x11"], optional = true }
+futures-channel = { version = "0.3", optional = true }
+ureq.workspace = true
+base64.workspace = true

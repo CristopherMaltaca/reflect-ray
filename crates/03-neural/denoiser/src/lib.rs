@@ -1,12 +1,6 @@
+pub use protocol::Aovs;
 use rayon::prelude::*;
 
-pub struct Aovs {
-    pub width: u32,
-    pub height: u32,
-    pub beauty: Vec<[f32; 4]>,
-    pub albedo: Vec<[f32; 4]>,
-    pub normal: Vec<[f32; 4]>,
-}
 /// Implement this interface for OIDN or an ONNX model.
 pub trait Denoiser: Send + Sync {
     fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]>;
@@ -58,3 +52,5 @@ pub fn display_image(hdr: &[[f32; 4]], w: u32, h: u32, exposure: f32) -> image::
     }
     out
 }
+
+

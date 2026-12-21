@@ -1,8 +1,8 @@
-use crate::refine;
-use archviz_hybrid::{
+use style_refiner as refine;
+use {
     denoiser::{self, Aovs, Bilateral, Denoiser},
-    renderer,
-    scene::Scene,
+    path_tracer as renderer,
+    scene_graph::scene::Scene,
 };
 use gpui::{
     div, img, prelude::*, px, relative, rgb, size, App, Bounds, Context, ImageFrame, ImageSource,
@@ -399,3 +399,5 @@ pub fn run() {
         cx.activate(true);
     });
 }
+
+

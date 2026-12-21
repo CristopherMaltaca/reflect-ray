@@ -1,0 +1,7 @@
+[package]
+name = "render-daemon"
+version.workspace = true
+edition.workspace = true
+[[bin]]
+name = "render-daemon"
+path = "src/main.rs"

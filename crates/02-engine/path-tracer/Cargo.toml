@@ -1,0 +1,11 @@
+[package]
+name = "path-tracer"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+protocol = { path = "../../01-core/protocol" }
+scene-graph = { path = "../../01-core/scene-graph" }
+wgpu.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true

@@ -1,4 +1,5 @@
-use crate::{denoiser::Aovs, scene::Scene};
+use protocol::Aovs;
+use scene_graph::Scene;
 use anyhow::{anyhow, Result};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
@@ -112,7 +113,7 @@ pub fn render(scene: &Scene, width: u32, height: u32, spp: u32) -> Result<Aovs> 
     let normal = output();
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("path tracer"),
-        source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/raygen.wgsl").into()),
     });
     let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("path tracer"),
@@ -181,3 +182,5 @@ pub fn render(scene: &Scene, width: u32, height: u32, spp: u32) -> Result<Aovs> 
         normal: read(&staging[2])?,
     })
 }
+
+

@@ -1,0 +1,4 @@
+[package]
+name = "accel-bvh"
+version.workspace = true
+edition.workspace = true

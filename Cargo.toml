@@ -1,27 +1,27 @@
-[package]
-name = "archviz-hybrid"
+[workspace]
+resolver = "2"
+members = [
+  "crates/01-core/scene-graph", "crates/01-core/protocol", "crates/01-core/licensing",
+  "crates/02-engine/gpu-context", "crates/02-engine/accel-bvh", "crates/02-engine/path-tracer",
+  "crates/03-neural/denoiser", "crates/03-neural/upscaler", "crates/03-neural/style-refiner",
+  "crates/04-bridges/sketchup-ffi", "crates/05-runtime/render-daemon", "crates/06-ui/studio-app",
+]
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-
-[features]
-default = ["desktop"]
-desktop = ["dep:gpui", "dep:gpui_platform", "dep:futures-channel", "dep:ureq", "dep:base64"]
-
-[dependencies]
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", optional = true }
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", features = ["font-kit", "wayland", "x11"], optional = true }
-wgpu = "0.19"
-glam = "0.27"
+[workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
-rayon = "1"
-pollster = "0.3"
-bytemuck = { version = "1", features = ["derive"] }
+thiserror = "2"
 anyhow = "1"
-ureq = { version = "2", features = ["json"], optional = true }
-base64 = { version = "0.22", optional = true }
-futures-channel = { version = "0.3", optional = true }
-
-[dev-dependencies]
-naga = { version = "0.19", features = ["wgsl-in"] }
+glam = "0.27"
+bytemuck = { version = "1", features = ["derive"] }
+tracing = "0.1"
+wgpu = "0.19"
+pollster = "0.3"
+rayon = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp"] }
+base64 = "0.22"
+ureq = { version = "2", features = ["json"] }
+[profile.dev.package."*"]
+opt-level = 3
