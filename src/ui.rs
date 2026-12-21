@@ -10,6 +10,7 @@ use gpui::{
 };
 use image::RgbaImage;
 use std::{
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -23,6 +24,7 @@ pub struct RenderView {
     clean: Option<Vec<[f32; 4]>>,
     image: Option<Arc<RenderImage>>,
     displayed: Option<RgbaImage>,
+    imported_image: Option<RgbaImage>,
     refined: Option<RgbaImage>,
     denoise: bool,
     exposure: f32,
@@ -33,24 +35,37 @@ pub struct RenderView {
 }
 impl RenderView {
     fn new() -> Self {
+        let scene = Scene::load(Path::new("bedroom_scene.json"))
+            .unwrap_or_else(|_| Scene::cornell());
+        let status = if Path::new("bedroom_scene.json").exists() {
+            "Quarto de teste carregado".into()
+        } else {
+            "Cena Cornell pronta".into()
+        };
+        let sun_angle = scene.sun[1]
+            .atan2(scene.sun[0].hypot(scene.sun[2]))
+            .to_degrees();
         Self {
-            scene: Scene::cornell(),
+            scene,
             aovs: None,
             clean: None,
             image: None,
             displayed: None,
+            imported_image: None,
             refined: None,
             denoise: true,
             exposure: 0.,
-            sun_angle: 33.,
+            sun_angle,
             busy: false,
             elapsed: None,
-            status: "Cena Cornell pronta".into(),
+            status,
         }
     }
     fn update_image(&mut self) {
         let image = if let Some(refined) = &self.refined {
             Some(refined.clone())
+        } else if let Some(imported) = &self.imported_image {
+            Some(imported.clone())
         } else if let Some(a) = &self.aovs {
             let hdr = if self.denoise {
                 self.clean.as_ref().unwrap_or(&a.beauty)
@@ -87,6 +102,7 @@ impl RenderView {
                 self.aovs = None;
                 self.clean = None;
                 self.refined = None;
+                self.imported_image = None;
                 self.update_image();
                 self.status = "Cena carregada".into();
             }
@@ -112,7 +128,36 @@ impl RenderView {
                 match selection {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first() {
-                            view.set_scene(Scene::load(path), cx);
+                            match path
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .map(str::to_ascii_lowercase)
+                                .as_deref()
+                            {
+                                Some("json") => view.set_scene(Scene::load(path), cx),
+                                Some("png" | "jpg" | "jpeg" | "webp" | "bmp") => {
+                                    match image::ImageReader::open(path)
+                                        .map_err(anyhow::Error::from)
+                                        .and_then(|reader| reader.decode().map_err(anyhow::Error::from))
+                                    {
+                                        Ok(image) => {
+                                            view.imported_image = Some(image.into_rgba8());
+                                            view.aovs = None;
+                                            view.clean = None;
+                                            view.refined = None;
+                                            view.update_image();
+                                            view.status = format!("Imagem aberta: {}", path.display());
+                                        }
+                                        Err(error) => {
+                                            view.status = format!("Não consegui abrir a imagem: {error}");
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    view.status =
+                                        "Escolha scene.json ou uma imagem PNG, JPG, WebP ou BMP".into();
+                                }
+                            }
                         }
                     }
                     Ok(Ok(None)) => {}
@@ -127,6 +172,13 @@ impl RenderView {
     }
     fn render_scene(&mut self, cx: &mut Context<Self>) {
         if self.busy {
+            return;
+        }
+        if self.imported_image.is_some() {
+            self.status =
+                "Imagem carregada como prévia 2D. Abra scene.json do SketchUp para renderizar em 3D."
+                    .into();
+            cx.notify();
             return;
         }
         self.busy = true;
@@ -249,10 +301,9 @@ impl Render for RenderView {
             .bg(rgb(0x20242b))
             .text_color(rgb(0xe5e7eb))
             .child("ArchViz Hybrid")
-            .child(
-                button("load", "Carregar Cena (Cornell Box / scene.json)")
-                    .on_click(cx.listener(|v, _, _, cx| v.load(cx))),
-            )
+            .child(button("load", "Abrir cena JSON ou imagem").on_click(cx.listener(
+                |v, _, _, cx| v.load(cx),
+            )))
             .child(
                 button("cornell", "Usar Cornell Box").on_click(cx.listener(|v, _, _, cx| {
                     if !v.busy {
@@ -261,7 +312,7 @@ impl Render for RenderView {
                 })),
             )
             .child(
-                button("render", "Renderizar (32 spp)")
+                button("render", "Renderizar cena 3D (32 spp)")
                     .on_click(cx.listener(|v, _, _, cx| v.render_scene(cx))),
             )
             .child(format!(

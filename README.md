@@ -8,6 +8,7 @@ MVP desktop em Rust com GPUI e path tracing headless em wgpu. A interface manté
 Cargo.toml
 Cargo.lock
 sketchup_exporter.rb
+sketchup_bedroom_test.rb
 src/
   main.rs        entrada e geração de cena
   lib.rs         módulos do motor e testes
@@ -35,7 +36,7 @@ cargo test --locked
 cargo run --release --locked
 ```
 
-A cena Cornell já está disponível ao iniciar. Clique em Renderizar. Carregar Cena abre o seletor de arquivos. Use o botão Cornell Box para restaurar a cena de teste. Exportar salva a imagem exibida em `render.png`.
+A cena Cornell já está disponível ao iniciar. Clique em Renderizar. Abrir cena JSON ou imagem aceita uma cena exportada do SketchUp em JSON ou uma imagem PNG/JPG/WebP/BMP para visualizar. Importar imagem serve como pré-visualização, ela não vira geometria 3D nem pode ser renderizada pelo path tracer. Use o botão Cornell Box para restaurar a cena de teste. Exportar salva a imagem exibida em `render.png`.
 
 Para testar o motor sem compilar GPUI
 
@@ -50,13 +51,18 @@ Para gerar a cena de teste em JSON sem abrir a interface
 
 ```sh
 cargo run --release --locked -- --generate-scene
+cargo run --release --locked -- --generate-bedroom
 ```
 
-No Console Ruby do SketchUp, execute `load 'D:/arquitetura/sketchup_exporter.rb'` e selecione o destino `scene.json`. Abra-o no aplicativo. O exportador percorre grupos e componentes e converte polegadas para metros e Z para Y. Nomes de materiais contendo vidro ou glass indicam vidro. Metal, mirror ou espelho indicam espelho. Os demais são difusos. Texturas, transparência, câmera ortográfica, cortes e materiais avançados ficam fora do MVP. No JSON, `kind` aceita 0 (difuso), 1 (espelho) e 2 (vidro).
+O segundo comando cria `bedroom_scene.json` com um quarto mobiliado de teste. `cargo run --release --locked -- --render` usa esse arquivo automaticamente se existir e exporta `render.png`.
+
+Para criar geometria editável no SketchUp, abra o SketchUp e execute no Console Ruby `load 'D:/arquitetura/sketchup_bedroom_test.rb'`. O script adiciona o quarto ao documento atual sem apagar geometria existente. Salve o documento como `.skp`. Depois execute `load 'D:/arquitetura/sketchup_exporter.rb'` e salve o JSON. No ArchViz Hybrid, use **Abrir cena JSON ou imagem** para abrir o JSON exportado.
+
+O exportador percorre grupos e componentes, converte polegadas para metros e Z para Y. Nomes de materiais contendo vidro ou glass indicam vidro. Metal, mirror ou espelho indicam espelho. Os demais são difusos. Texturas, transparência, câmera ortográfica, cortes e materiais avançados ficam fora do MVP. No JSON, `kind` aceita 0 (difuso), 1 (espelho) e 2 (vidro).
 
 ## Refinamento opcional
 
-Defina `ARCHVIZ_REFINE_URL` antes de iniciar. O botão Refinar com IA envia um POST JSON com `image` contendo PNG em base64. O endpoint deve responder JSON no mesmo formato. Um adaptador específico é necessário para APIs com outro contrato, incluindo autenticação. Nenhuma imagem é enviada sem clicar no botão.
+Copie `.env.example` para `.env` e preencha `OPENAI_API_KEY` com uma chave da OpenAI API. O botão Refinar com IA envia a imagem renderizada e o prompt de edição à Images API, usando por padrão `gpt-image-2.6-flare`. O modelo pode ser alterado em `OPENAI_IMAGE_MODEL`. A imagem só é enviada quando você clicar no botão. Chaves e faturamento da OpenAI API são separados de uma assinatura ChatGPT. Como alternativa, deixe `OPENAI_API_KEY` vazia e configure `ARCHVIZ_REFINE_URL` para um endpoint próprio compatível com o adaptador JSON. `ARCHVIZ_REFINE_TOKEN` é opcional para esse endpoint.
 
 ## Limitações
 

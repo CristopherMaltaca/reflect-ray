@@ -3,3 +3,4 @@
 /.toolchain
 *.png
 scene.json
+/.env
