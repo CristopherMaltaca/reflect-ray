@@ -1,5 +1,6 @@
 //! Render state reducer kept independent of GPUI widgets.
 use crate::state::ipc_client::{IpcClient, MockIpcClient};
+use crate::state::scene_import::SceneImportState;
 use protocol::{IpcError, RenderEvent, RenderId, RenderProgress, RenderRequest, RenderStatus};
 
 const MOCK_PREVIEW_ASSET: &[u8] = include_bytes!(concat!(
@@ -80,6 +81,7 @@ impl Default for RenderSession {
 pub struct ProjectState {
     client: IpcClient<MockIpcClient>,
     pub render: RenderSession,
+    pub scene_import: SceneImportState,
 }
 
 impl ProjectState {

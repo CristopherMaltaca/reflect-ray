@@ -4980,6 +4980,7 @@ dependencies = [
  "gpui_platform",
  "protocol",
  "scene-graph",
+ "sketchup-bridge",
 ]
 
 [[package]]

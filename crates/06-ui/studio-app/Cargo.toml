@@ -8,6 +8,7 @@ desktop = ["dep:gpui", "dep:gpui_platform", "dep:futures-channel"]
 [dependencies]
 scene-graph = { path = "../../01-core/scene-graph" }
 protocol = { path = "../../01-core/protocol" }
+sketchup-bridge = { path = "../../04-bridges/sketchup-bridge" }
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", optional = true }
 gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "a923622dad256b17ee2b95f64d7d847f510754cd", features = ["font-kit", "wayland", "x11"], optional = true }
 futures-channel = { version = "0.3", optional = true }

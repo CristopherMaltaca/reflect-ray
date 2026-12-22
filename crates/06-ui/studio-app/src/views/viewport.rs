@@ -1,11 +1,14 @@
 use crate::state::project_state::ProjectState;
 use crate::state::render_controls::{actions_for, RenderConfigDraft};
+use crate::state::scene_import::SceneImportStatus;
 use gpui::{
     div, img, prelude::*, px, relative, rgb, size, App, Bounds, Context, ImageFrame, ImageSource,
-    InteractiveElement, Render, RenderImage, Window, WindowBounds, WindowOptions,
+    InteractiveElement, PathPromptOptions, Render, RenderImage, Window, WindowBounds,
+    WindowOptions,
 };
 use protocol::{RenderId, RenderRequest, RenderStatus};
 use scene_graph::contracts::{CameraId, SceneId};
+use sketchup_bridge::{LocalSceneImporter, SceneImporter};
 use std::{sync::Arc, time::Duration};
 
 struct StudioView {
@@ -59,6 +62,92 @@ impl StudioView {
             self.advance_one();
         }
         cx.notify();
+    }
+
+    fn import_scene(&mut self, cx: &mut Context<Self>) {
+        if self.state.scene_import.status == SceneImportStatus::Loading {
+            return;
+        }
+        self.state.scene_import.begin();
+        self.message = "Selecionando arquivo de cena…".into();
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Importar cena SketchUp (scene.json)".into()),
+        });
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            match selection.await {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        let worker_path = path.clone();
+                        let (sender, receiver) = futures_channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let result = LocalSceneImporter.import(worker_path.clone());
+                            let _ = sender.send((worker_path, result));
+                        });
+                        let result = receiver.await;
+                        let _ = this.update(cx, |view, cx| {
+                            match result {
+                                Ok((path, Ok(scene))) => {
+                                    view.state.scene_import.complete(path, Ok(scene));
+                                    let imported = view.state.scene_import.current.as_ref().unwrap();
+                                    view.message = format!(
+                                        "{} importada localmente: {} materiais, {} objetos. Não enviada ao renderer.",
+                                        imported.name,
+                                        imported.scene.materials.len(),
+                                        imported.scene.triangles.len() + imported.scene.spheres.len()
+                                    );
+                                }
+                                Ok((path, Err(error))) => {
+                                    view.state.scene_import.complete(path, Err(error.clone()));
+                                    view.message = format!("Falha ao importar cena: {error}");
+                                }
+                                Err(_) => {
+                                    view.state.scene_import.fail(
+                                        "A tarefa local de importação foi interrompida".into(),
+                                    );
+                                    view.message = "Falha ao importar cena local".into();
+                                }
+                            }
+                            cx.notify();
+                        });
+                    } else {
+                        let _ = this.update(cx, |view, cx| {
+                            view.state.scene_import.cancel();
+                            view.message = "Importação cancelada".into();
+                            cx.notify();
+                        });
+                    }
+                }
+                Ok(Ok(None)) => {
+                    let _ = this.update(cx, |view, cx| {
+                        view.state.scene_import.cancel();
+                        view.message = "Importação cancelada".into();
+                        cx.notify();
+                    });
+                }
+                Ok(Err(error)) => {
+                    let message = format!("Falha no seletor de arquivos: {error}");
+                    let _ = this.update(cx, |view, cx| {
+                        view.state.scene_import.fail(message.clone());
+                        view.message = message;
+                        cx.notify();
+                    });
+                }
+                Err(error) => {
+                    let message = format!("Seletor de arquivos interrompido: {error}");
+                    let _ = this.update(cx, |view, cx| {
+                        view.state.scene_import.fail(message.clone());
+                        view.message = message;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -167,6 +256,34 @@ impl Render for StudioView {
         };
         let error = self.state.render.error.clone().unwrap_or_default();
         let image_error = self.state.render.image_error.clone().unwrap_or_default();
+        let scene_import_label = match &self.state.scene_import.status {
+            SceneImportStatus::Empty => "Nenhuma cena importada".to_owned(),
+            SceneImportStatus::Loading => "Importação em andamento…".to_owned(),
+            SceneImportStatus::Loaded => self
+                .state
+                .scene_import
+                .current
+                .as_ref()
+                .map(|scene| {
+                    format!(
+                        "Cena local: {} · {} materiais · {} objetos",
+                        scene.name,
+                        scene.scene.materials.len(),
+                        scene.scene.triangles.len() + scene.scene.spheres.len()
+                    )
+                })
+                .unwrap_or_else(|| "Nenhuma cena importada".into()),
+            SceneImportStatus::Failed(error) => format!("Falha na importação: {error}"),
+        };
+        let retained_scene_note = if matches!(
+            &self.state.scene_import.status,
+            SceneImportStatus::Failed(_)
+        ) && self.state.scene_import.current.is_some()
+        {
+            "A última cena válida continua disponível localmente.".to_owned()
+        } else {
+            String::new()
+        };
         let settings_summary = format!(
             "{}×{} · {} amostras · {} rebotes · seed {} · denoise {} · upscale {}",
             self.config.settings.width,
@@ -241,6 +358,14 @@ impl Render for StudioView {
                     .p_4()
                     .child("Reflect-Ray · cliente de render")
                     .child("Cliente IPC em processo; mock sem GPU ou modelos.")
+                    .child("Importação local de cena SketchUp")
+                    .child("A cena importada permanece local e ainda não é enviada ao renderer.")
+                    .child(
+                        button("import-scene", "Importar scene.json")
+                            .on_click(cx.listener(|view, _, _, cx| view.import_scene(cx))),
+                    )
+                    .child(scene_import_label)
+                    .child(retained_scene_note)
                     .child("Configuração da renderização")
                     .child(settings_summary)
                     .child(
