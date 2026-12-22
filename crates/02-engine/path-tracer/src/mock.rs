@@ -2,16 +2,17 @@ use crate::RendererBackend;
 use protocol::{Aovs, RenderError, RenderErrorCode, RenderRequest};
 use scene_graph::Scene;
 
-/// Maximum image size for the constant-buffer mock, measured in pixels.
+/// Maximum image size for the synthetic-buffer mock, measured in pixels.
 /// Three RGBA32F buffers use 48 bytes per pixel, so this caps storage at 48 MiB.
 pub const MAX_MOCK_PIXELS: usize = 1_048_576;
 
 /// Deterministic CPU-only backend for exercising the engine renderer contract.
 ///
-/// It does not inspect scene geometry or simulate lighting. Beauty and albedo
-/// are constant neutral colors, while normals point along +Z. The returned
-/// `Aovs` owns all pixel vectors. Inputs are borrowed for the call and no GPU
-/// resources or copies of the scene are created.
+/// It does not inspect scene geometry or simulate physical lighting. It creates
+/// a small spatial color chart with deterministic noise in Beauty only, using
+/// the same region map for Albedo and signed unit-vector Normals. The returned
+/// `Aovs` owns its pixel vectors. Inputs are borrowed and no GPU resources or
+/// copies of the scene are created.
 ///
 /// # Example
 ///
@@ -34,6 +35,53 @@ pub const MAX_MOCK_PIXELS: usize = 1_048_576;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MockRenderer;
 
+#[derive(Clone, Copy)]
+struct Sample {
+    albedo: [f32; 3],
+    normal: [f32; 3],
+    illumination: f32,
+}
+
+fn sample_at(x: u32, y: u32, width: u32, height: u32) -> Sample {
+    let u = if width <= 1 {
+        0.0
+    } else {
+        x as f32 / (width - 1) as f32
+    };
+    let v = if height <= 1 {
+        0.0
+    } else {
+        y as f32 / (height - 1) as f32
+    };
+    // Deliberate asymmetric chart regions make orientation visible.
+    let (albedo, normal) = if u < 0.5 && v < 0.5 {
+        ([0.82, 0.18, 0.12], [0.0, 0.0, 1.0])
+    } else if u >= 0.5 && v < 0.5 {
+        ([0.12, 0.68, 0.24], [0.0, 0.6, 0.8])
+    } else if u < 0.5 {
+        ([0.12, 0.28, 0.86], [0.6, 0.0, 0.8])
+    } else {
+        ([0.88, 0.72, 0.14], [0.0, -0.6, 0.8])
+    };
+    let illumination = 0.25 + 0.65 * (0.65 * u + 0.35 * (1.0 - v));
+    Sample {
+        albedo,
+        normal,
+        illumination,
+    }
+}
+
+fn noise(x: u32, y: u32) -> f32 {
+    // Fixed integer hash, independent of platform RNG state and request IDs.
+    let mut value = x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B) ^ 0xC2B2_AE35;
+    value ^= value >> 16;
+    value = value.wrapping_mul(0x7FEB_352D);
+    value ^= value >> 15;
+    value = value.wrapping_mul(0x846C_A68B);
+    value ^= value >> 16;
+    (value as f32 / u32::MAX as f32 - 0.5) * 0.04
+}
+
 impl RendererBackend for MockRenderer {
     fn render(&mut self, scene: &Scene, request: &RenderRequest) -> Result<Aovs, RenderError> {
         scene.validate().map_err(|error| RenderError {
@@ -54,12 +102,29 @@ impl RendererBackend for MockRenderer {
             });
         }
 
+        let mut beauty = Vec::with_capacity(pixels);
+        let mut albedo = Vec::with_capacity(pixels);
+        let mut normal = Vec::with_capacity(pixels);
+        for y in 0..request.settings.height {
+            for x in 0..request.settings.width {
+                let sample = sample_at(x, y, request.settings.width, request.settings.height);
+                let grain = noise(x, y);
+                beauty.push([
+                    (sample.albedo[0] * sample.illumination + grain).clamp(0.0, 1.0),
+                    (sample.albedo[1] * sample.illumination + grain).clamp(0.0, 1.0),
+                    (sample.albedo[2] * sample.illumination + grain).clamp(0.0, 1.0),
+                    1.0,
+                ]);
+                albedo.push([sample.albedo[0], sample.albedo[1], sample.albedo[2], 1.0]);
+                normal.push([sample.normal[0], sample.normal[1], sample.normal[2], 1.0]);
+            }
+        }
         Ok(Aovs {
             width: request.settings.width,
             height: request.settings.height,
-            beauty: vec![[0.18, 0.18, 0.18, 1.0]; pixels],
-            albedo: vec![[0.5, 0.5, 0.5, 1.0]; pixels],
-            normal: vec![[0.0, 0.0, 1.0, 1.0]; pixels],
+            beauty,
+            albedo,
+            normal,
         })
     }
 }
@@ -88,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn returns_constant_owned_aovs_with_requested_dimensions() {
+    fn returns_spatially_varying_coherent_aovs_with_requested_dimensions() {
         let scene = Scene::cornell();
         let mut backend: Box<dyn RendererBackend> = Box::new(MockRenderer);
         let output = backend.render(&scene, &request(3, 2)).unwrap();
@@ -96,18 +161,22 @@ mod tests {
         assert_eq!(output.beauty.len(), 6);
         assert_eq!(output.albedo.len(), 6);
         assert_eq!(output.normal.len(), 6);
+        assert_ne!(output.beauty[0], output.beauty[5]);
+        assert_ne!(output.albedo[0], output.albedo[5]);
+        assert_ne!(output.normal[0], output.normal[5]);
+        assert_eq!(output.albedo[0], [0.82, 0.18, 0.12, 1.0]);
+        assert_eq!(output.normal[0], [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(output.normal[5], [0.0, -0.6, 0.8, 1.0]);
         assert!(output
             .beauty
             .iter()
-            .all(|pixel| *pixel == [0.18, 0.18, 0.18, 1.0]));
-        assert!(output
-            .albedo
-            .iter()
-            .all(|pixel| *pixel == [0.5, 0.5, 0.5, 1.0]));
+            .flatten()
+            .all(|value| value.is_finite()));
         assert!(output
             .normal
             .iter()
-            .all(|pixel| *pixel == [0.0, 0.0, 1.0, 1.0]));
+            .all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-6));
+        assert!(output.albedo.iter().all(|a| a[3] == 1.0));
     }
 
     #[test]
@@ -152,5 +221,40 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn supports_minimum_and_non_square_images() {
+        let scene = Scene::cornell();
+        for (width, height) in [(1, 1), (1, 4), (5, 1), (7, 3)] {
+            let result = MockRenderer
+                .render(&scene, &request(width, height))
+                .unwrap();
+            assert_eq!(result.beauty.len(), (width * height) as usize);
+            assert_eq!(result.albedo.len(), result.beauty.len());
+            assert_eq!(result.normal.len(), result.beauty.len());
+        }
+    }
+
+    #[test]
+    fn albedo_is_unlit_and_noise_is_only_in_beauty() {
+        let scene = Scene::cornell();
+        let output = MockRenderer.render(&scene, &request(8, 6)).unwrap();
+        for y in 0..6 {
+            for x in 0..8 {
+                let i = (y * 8 + x) as usize;
+                let sample = sample_at(x, y, 8, 6);
+                assert_eq!(
+                    output.albedo[i],
+                    [sample.albedo[0], sample.albedo[1], sample.albedo[2], 1.0]
+                );
+                assert!(output.beauty[i][0].is_finite());
+            }
+        }
+        assert!(output
+            .beauty
+            .iter()
+            .zip(&output.albedo)
+            .any(|(b, a)| (b[0] - a[0]).abs() > 0.01));
     }
 }
