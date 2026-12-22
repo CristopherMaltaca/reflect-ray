@@ -1,5 +1,7 @@
 mod mock;
 mod pipeline;
+pub use control::{CancellationToken, EngineProgress};
+mod control;
 pub use mock::MockRenderer;
 pub use pipeline::render;
 
@@ -16,6 +18,22 @@ use scene_graph::Scene;
 pub trait RendererBackend: Send {
     /// Executes one request and returns the beauty, albedo, and normal buffers.
     fn render(&mut self, scene: &Scene, request: &RenderRequest) -> Result<Aovs, RenderError>;
+
+    /// Controlled form. Backends can override it for cooperative progress and cancellation.
+    fn render_controlled(
+        &mut self,
+        scene: &Scene,
+        request: &RenderRequest,
+        token: &CancellationToken,
+        progress: &mut dyn FnMut(EngineProgress),
+    ) -> Result<Aovs, RenderError> {
+        if token.is_cancelled() {
+            return Err(control::cancelled_error());
+        }
+        let output = self.render(scene, request)?;
+        progress(EngineProgress::complete(request.render_id.clone()));
+        Ok(output)
+    }
 }
 
 #[cfg(test)]

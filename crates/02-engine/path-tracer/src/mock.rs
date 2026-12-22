@@ -1,4 +1,4 @@
-use crate::RendererBackend;
+use crate::{control::cancelled_error, CancellationToken, EngineProgress, RendererBackend};
 use protocol::{Aovs, RenderError, RenderErrorCode, RenderRequest};
 use scene_graph::Scene;
 
@@ -84,6 +84,19 @@ fn noise(x: u32, y: u32) -> f32 {
 
 impl RendererBackend for MockRenderer {
     fn render(&mut self, scene: &Scene, request: &RenderRequest) -> Result<Aovs, RenderError> {
+        self.render_controlled(scene, request, &CancellationToken::new(), &mut |_| {})
+    }
+
+    fn render_controlled(
+        &mut self,
+        scene: &Scene,
+        request: &RenderRequest,
+        token: &CancellationToken,
+        progress: &mut dyn FnMut(EngineProgress),
+    ) -> Result<Aovs, RenderError> {
+        if token.is_cancelled() {
+            return Err(cancelled_error());
+        }
         scene.validate().map_err(|error| RenderError {
             code: RenderErrorCode::InvalidScene,
             message: error.to_string(),
@@ -101,11 +114,17 @@ impl RendererBackend for MockRenderer {
                 message: format!("Mock limita imagens a {MAX_MOCK_PIXELS} pixels"),
             });
         }
+        if token.is_cancelled() {
+            return Err(cancelled_error());
+        }
 
         let mut beauty = Vec::with_capacity(pixels);
         let mut albedo = Vec::with_capacity(pixels);
         let mut normal = Vec::with_capacity(pixels);
         for y in 0..request.settings.height {
+            if token.is_cancelled() {
+                return Err(cancelled_error());
+            }
             for x in 0..request.settings.width {
                 let sample = sample_at(x, y, request.settings.width, request.settings.height);
                 let grain = noise(x, y);
@@ -118,6 +137,11 @@ impl RendererBackend for MockRenderer {
                 albedo.push([sample.albedo[0], sample.albedo[1], sample.albedo[2], 1.0]);
                 normal.push([sample.normal[0], sample.normal[1], sample.normal[2], 1.0]);
             }
+            progress(EngineProgress::new(
+                request.render_id.clone(),
+                u64::from(y + 1),
+                u64::from(request.settings.height),
+            ));
         }
         Ok(Aovs {
             width: request.settings.width,
@@ -221,6 +245,67 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn controlled_render_reports_progress_and_completes() {
+        let req = request(3, 4);
+        let id = req.render_id.clone();
+        let mut progress = Vec::new();
+        let result = MockRenderer
+            .render_controlled(
+                &Scene::cornell(),
+                &req,
+                &CancellationToken::new(),
+                &mut |p| progress.push(p),
+            )
+            .unwrap();
+        assert_eq!(result.beauty.len(), 12);
+        assert_eq!(progress.len(), 4);
+        assert!(progress
+            .iter()
+            .all(|p| p.render_id == id && (0.0..=1.0).contains(&p.fraction)));
+        assert!(progress.windows(2).all(|w| w[0].fraction <= w[1].fraction));
+    }
+
+    #[test]
+    fn controlled_render_cancels_before_and_during_work() {
+        let scene = Scene::cornell();
+        let token = CancellationToken::new();
+        token.cancel();
+        assert!(matches!(
+            MockRenderer.render_controlled(&scene, &request(2, 3), &token, &mut |_| {}),
+            Err(RenderError {
+                code: RenderErrorCode::InternalError,
+                ..
+            })
+        ));
+        let token = CancellationToken::new();
+        let cancel = token.clone();
+        let mut count = 0;
+        let result = MockRenderer.render_controlled(&scene, &request(2, 5), &token, &mut |_| {
+            count += 1;
+            if count == 2 {
+                cancel.cancel();
+            }
+        });
+        assert!(matches!(
+            result,
+            Err(RenderError {
+                code: RenderErrorCode::InternalError,
+                ..
+            })
+        ));
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn cancellation_tokens_are_independent() {
+        let a = CancellationToken::new();
+        let b = CancellationToken::new();
+        a.cancel();
+        assert!(a.is_cancelled());
+        assert!(!b.is_cancelled());
     }
 
     #[test]
