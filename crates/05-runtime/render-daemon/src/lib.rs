@@ -500,6 +500,7 @@ mod tests {
         for (id, denoise) in [("raw", false), ("clean", true)] {
             let rx = manager.submit(request(id, "room", denoise, 4, 3)).unwrap();
             let mut progress = 0;
+            let mut last_fraction = 0.0;
             let mut terminal = 0;
             let mut output = None;
             for msg in rx {
@@ -510,6 +511,9 @@ mod tests {
                     } => {
                         assert_eq!(render_id, RenderId(id.into()));
                         assert!((0.0..=1.0).contains(&p.fraction));
+                        assert!(p.fraction >= last_fraction);
+                        assert_eq!(p.total_units, 3);
+                        last_fraction = p.fraction;
                         progress += 1;
                     }
                     RenderEvent::Completed { .. } => {
@@ -553,6 +557,63 @@ mod tests {
                 ..
             })
         ));
+        manager.shutdown().unwrap();
+    }
+
+    #[test]
+    fn manager_reports_invalid_settings_as_single_failure() {
+        let manager = manager_with_scene();
+        let rx = manager
+            .submit(request("invalid", "s", false, 0, 2))
+            .unwrap();
+        let messages = rx.iter().collect::<Vec<_>>();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| matches!(
+                    message.event,
+                    RenderEvent::Failed { .. }
+                        | RenderEvent::Cancelled { .. }
+                        | RenderEvent::Completed { .. }
+                ))
+                .count(),
+            1
+        );
+        assert!(
+            matches!(messages.last().map(|message| &message.event), Some(RenderEvent::Failed { error, .. }) if error.code == RenderErrorCode::InvalidSettings)
+        );
+        assert!(messages.last().unwrap().output.is_none());
+        manager.shutdown().unwrap();
+    }
+
+    #[test]
+    fn concurrent_jobs_keep_cancellation_and_events_independent() {
+        let manager = manager_with_scene();
+        let (cancel_pipeline, cancel_started, cancel_release) =
+            controlled_pipeline(ControlledResult::CooperativeCancel, false);
+        let (ok_pipeline, ok_started, ok_release) =
+            controlled_pipeline(ControlledResult::Success, false);
+        let cancelled = manager
+            .submit_with_pipeline(request("job-cancel", "s", false, 1, 1), cancel_pipeline)
+            .unwrap();
+        let completed = manager
+            .submit_with_pipeline(request("job-ok", "s", false, 1, 1), ok_pipeline)
+            .unwrap();
+        cancel_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        ok_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        manager.cancel(&RenderId("job-cancel".into())).unwrap();
+        cancel_release.send(()).unwrap();
+        ok_release.send(()).unwrap();
+        let cancelled_messages = cancelled.iter().collect::<Vec<_>>();
+        let completed_messages = completed.iter().collect::<Vec<_>>();
+        assert!(
+            matches!(cancelled_messages.last().map(|message| &message.event), Some(RenderEvent::Cancelled { render_id }) if render_id == &RenderId("job-cancel".into()))
+        );
+        assert!(cancelled_messages.last().unwrap().output.is_none());
+        assert!(
+            matches!(completed_messages.last().map(|message| &message.event), Some(RenderEvent::Completed { render_id }) if render_id == &RenderId("job-ok".into()))
+        );
+        assert!(completed_messages.last().unwrap().output.is_some());
         manager.shutdown().unwrap();
     }
 
