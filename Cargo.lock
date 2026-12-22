@@ -3915,6 +3915,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
+ "glam",
  "naga 0.19.2",
  "pollster 0.3.0",
  "protocol",

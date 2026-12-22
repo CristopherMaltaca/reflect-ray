@@ -1,18 +1,19 @@
 use crate::{control::cancelled_error, CancellationToken, EngineProgress, RendererBackend};
+use glam::Vec3;
 use protocol::{Aovs, RenderError, RenderErrorCode, RenderRequest};
-use scene_graph::Scene;
+use scene_graph::{Scene, Triangle};
 
-/// Maximum image size for the synthetic-buffer mock, measured in pixels.
+/// Maximum image size for the CPU scene renderer, measured in pixels.
 /// Three RGBA32F buffers use 48 bytes per pixel, so this caps storage at 48 MiB.
 pub const MAX_MOCK_PIXELS: usize = 1_048_576;
 
-/// Deterministic CPU-only backend for exercising the engine renderer contract.
+/// Deterministic CPU renderer for the MVP scene format.
 ///
-/// It does not inspect scene geometry or simulate physical lighting. It creates
-/// a small spatial color chart with deterministic noise in Beauty only, using
-/// the same region map for Albedo and signed unit-vector Normals. The returned
-/// `Aovs` owns its pixel vectors. Inputs are borrowed and no GPU resources or
-/// copies of the scene are created.
+/// It traces camera rays against scene triangles and spheres, records first-hit
+/// Albedo and signed Normals, and shades diffuse, mirror, and glass materials.
+/// Beauty sampling is deterministic for identical scene/settings/seed values.
+/// The returned `Aovs` owns its pixel vectors. No GPU resources or scene copies
+/// are created.
 ///
 /// # Example
 ///
@@ -44,50 +45,246 @@ pub enum ControlledRenderError {
 }
 
 #[derive(Clone, Copy)]
-struct Sample {
-    albedo: [f32; 3],
-    normal: [f32; 3],
-    illumination: f32,
+struct Ray {
+    origin: Vec3,
+    direction: Vec3,
 }
 
-fn sample_at(x: u32, y: u32, width: u32, height: u32) -> Sample {
-    let u = if width <= 1 {
-        0.0
-    } else {
-        x as f32 / (width - 1) as f32
-    };
-    let v = if height <= 1 {
-        0.0
-    } else {
-        y as f32 / (height - 1) as f32
-    };
-    // Deliberate asymmetric chart regions make orientation visible.
-    let (albedo, normal) = if u < 0.5 && v < 0.5 {
-        ([0.82, 0.18, 0.12], [0.0, 0.0, 1.0])
-    } else if u >= 0.5 && v < 0.5 {
-        ([0.12, 0.68, 0.24], [0.0, 0.6, 0.8])
-    } else if u < 0.5 {
-        ([0.12, 0.28, 0.86], [0.6, 0.0, 0.8])
-    } else {
-        ([0.88, 0.72, 0.14], [0.0, -0.6, 0.8])
-    };
-    let illumination = 0.25 + 0.65 * (0.65 * u + 0.35 * (1.0 - v));
-    Sample {
-        albedo,
-        normal,
-        illumination,
-    }
+#[derive(Clone, Copy)]
+struct Hit {
+    distance: f32,
+    position: Vec3,
+    normal: Vec3,
+    material: usize,
 }
 
-fn noise(x: u32, y: u32) -> f32 {
-    // Fixed integer hash, independent of platform RNG state and request IDs.
-    let mut value = x.wrapping_mul(0x9E37_79B9) ^ y.wrapping_mul(0x85EB_CA6B) ^ 0xC2B2_AE35;
+#[derive(Clone, Copy)]
+struct TraceSample {
+    seed: u64,
+    x: u32,
+    y: u32,
+    index: u32,
+}
+
+fn random01(seed: u64, x: u32, y: u32, sample: u32, bounce: u32, dimension: u32) -> f32 {
+    let mut value = (seed as u32)
+        ^ ((seed >> 32) as u32).rotate_left(13)
+        ^ x.wrapping_mul(0x9E37_79B9)
+        ^ y.wrapping_mul(0x85EB_CA6B)
+        ^ sample.wrapping_mul(0xC2B2_AE35)
+        ^ bounce.wrapping_mul(0x27D4_EB2F)
+        ^ dimension.wrapping_mul(0x1656_67B1);
     value ^= value >> 16;
     value = value.wrapping_mul(0x7FEB_352D);
     value ^= value >> 15;
     value = value.wrapping_mul(0x846C_A68B);
     value ^= value >> 16;
-    (value as f32 / u32::MAX as f32 - 0.5) * 0.04
+    (value as f32) / (u32::MAX as f32)
+}
+
+fn intersect_triangle(ray: Ray, triangle: &Triangle) -> Option<(f32, Vec3)> {
+    let a = Vec3::from(triangle.vertices[0]);
+    let b = Vec3::from(triangle.vertices[1]);
+    let c = Vec3::from(triangle.vertices[2]);
+    let edge1 = b - a;
+    let edge2 = c - a;
+    let p = ray.direction.cross(edge2);
+    let determinant = edge1.dot(p);
+    if determinant.abs() < 1e-7 {
+        return None;
+    }
+    let inverse = determinant.recip();
+    let from_a = ray.origin - a;
+    let u = from_a.dot(p) * inverse;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = from_a.cross(edge1);
+    let v = ray.direction.dot(q) * inverse;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let distance = edge2.dot(q) * inverse;
+    if distance <= 1e-4 {
+        return None;
+    }
+    let mut normal = edge1.cross(edge2).normalize();
+    if normal.dot(ray.direction) > 0.0 {
+        normal = -normal;
+    }
+    Some((distance, normal))
+}
+
+fn intersect(scene: &Scene, ray: Ray) -> Option<Hit> {
+    let mut closest: Option<Hit> = None;
+    for triangle in &scene.triangles {
+        if let Some((distance, normal)) = intersect_triangle(ray, triangle) {
+            if closest.is_none_or(|hit| distance < hit.distance) {
+                closest = Some(Hit {
+                    distance,
+                    position: ray.origin + ray.direction * distance,
+                    normal,
+                    material: triangle.material,
+                });
+            }
+        }
+    }
+    for sphere in &scene.spheres {
+        let center = Vec3::from(sphere.center);
+        let from_center = ray.origin - center;
+        let half_b = from_center.dot(ray.direction);
+        let discriminant =
+            half_b * half_b - (from_center.length_squared() - sphere.radius * sphere.radius);
+        if discriminant < 0.0 {
+            continue;
+        }
+        let root = discriminant.sqrt();
+        let mut distance = -half_b - root;
+        if distance <= 1e-4 {
+            distance = -half_b + root;
+        }
+        if distance <= 1e-4 || closest.is_some_and(|hit| distance >= hit.distance) {
+            continue;
+        }
+        let position = ray.origin + ray.direction * distance;
+        let mut normal = (position - center).normalize();
+        if normal.dot(ray.direction) > 0.0 {
+            normal = -normal;
+        }
+        closest = Some(Hit {
+            distance,
+            position,
+            normal,
+            material: sphere.material,
+        });
+    }
+    closest
+}
+
+fn sky(direction: Vec3, sun: Vec3) -> Vec3 {
+    let t = (0.5 * (direction.y + 1.0)).clamp(0.0, 1.0);
+    let horizon = Vec3::new(0.38, 0.48, 0.62);
+    let zenith = Vec3::new(0.12, 0.24, 0.42);
+    let sun_glow = direction.dot(sun).max(0.0).powf(96.0) * 2.5;
+    horizon.lerp(zenith, t) + Vec3::new(1.0, 0.78, 0.52) * sun_glow
+}
+
+fn reflect(direction: Vec3, normal: Vec3) -> Vec3 {
+    direction - 2.0 * direction.dot(normal) * normal
+}
+
+fn cosine_direction(normal: Vec3, seed: u64, x: u32, y: u32, sample: u32, bounce: u32) -> Vec3 {
+    let u1 = random01(seed, x, y, sample, bounce, 0);
+    let u2 = random01(seed, x, y, sample, bounce, 1);
+    let radius = u1.sqrt();
+    let angle = std::f32::consts::TAU * u2;
+    let local = Vec3::new(
+        radius * angle.cos(),
+        radius * angle.sin(),
+        (1.0 - u1).sqrt(),
+    );
+    let helper = if normal.z.abs() < 0.999 {
+        Vec3::Z
+    } else {
+        Vec3::X
+    };
+    let tangent = helper.cross(normal).normalize();
+    let bitangent = normal.cross(tangent);
+    (tangent * local.x + bitangent * local.y + normal * local.z).normalize()
+}
+
+fn trace(
+    scene: &Scene,
+    mut ray: Ray,
+    max_bounces: u32,
+    sun: Vec3,
+    sample: TraceSample,
+) -> (Vec3, Option<(Vec3, Vec3)>) {
+    let mut radiance = Vec3::ZERO;
+    let mut throughput = Vec3::ONE;
+    let mut first_hit = None;
+    for bounce in 0..max_bounces.min(4) {
+        let Some(hit) = intersect(scene, ray) else {
+            radiance += throughput * sky(ray.direction, sun);
+            break;
+        };
+        let material = &scene.materials[hit.material];
+        let albedo = Vec3::from_array(material.color);
+        if first_hit.is_none() {
+            first_hit = Some((albedo, hit.normal));
+        }
+        match material.kind {
+            0 => {
+                let shadow_ray = Ray {
+                    origin: hit.position + hit.normal * 1e-3,
+                    direction: sun,
+                };
+                let visible = if intersect(scene, shadow_ray).is_some() {
+                    0.08
+                } else {
+                    1.0
+                };
+                let ambient = 0.12 + 0.16 * hit.normal.y.max(0.0);
+                let direct = visible * (0.18 + 0.72 * hit.normal.dot(sun).max(0.0));
+                radiance += throughput * albedo * (ambient + direct);
+                if bounce + 1 >= max_bounces.min(4) {
+                    break;
+                }
+                throughput *= albedo;
+                ray = Ray {
+                    origin: hit.position + hit.normal * 1e-3,
+                    direction: cosine_direction(
+                        hit.normal,
+                        sample.seed,
+                        sample.x,
+                        sample.y,
+                        sample.index,
+                        bounce,
+                    ),
+                };
+            }
+            1 => {
+                throughput *= albedo;
+                let direction = reflect(ray.direction, hit.normal).normalize();
+                if bounce + 1 >= max_bounces.min(4) {
+                    radiance += throughput * sky(direction, sun);
+                    break;
+                }
+                ray = Ray {
+                    origin: hit.position + hit.normal * 1e-3,
+                    direction,
+                };
+            }
+            2 => {
+                let cosine = -ray.direction.dot(hit.normal).clamp(-1.0, 1.0);
+                let eta = 1.0 / 1.5;
+                let k = 1.0 - eta * eta * (1.0 - cosine * cosine);
+                let direction = if k < 0.0 {
+                    reflect(ray.direction, hit.normal)
+                } else {
+                    ray.direction * eta + hit.normal * (eta * cosine - k.sqrt())
+                };
+                throughput *= albedo;
+                if bounce + 1 >= max_bounces.min(4) {
+                    radiance += throughput * sky(direction.normalize(), sun);
+                    break;
+                }
+                ray = Ray {
+                    origin: hit.position + direction.normalize() * 1e-3,
+                    direction: direction.normalize(),
+                };
+            }
+            _ => unreachable!("scene validation restricts material kinds"),
+        }
+        if bounce >= 2 {
+            let survival = throughput.max_element().clamp(0.1, 0.9);
+            if random01(sample.seed, sample.x, sample.y, sample.index, bounce, 2) > survival {
+                break;
+            }
+            throughput /= survival;
+        }
+    }
+    (radiance, first_hit)
 }
 
 impl RendererBackend for MockRenderer {
@@ -153,21 +350,65 @@ impl MockRenderer {
         let mut beauty = Vec::with_capacity(pixels);
         let mut albedo = Vec::with_capacity(pixels);
         let mut normal = Vec::with_capacity(pixels);
+        let camera_eye = Vec3::from(scene.camera.eye);
+        let forward = (Vec3::from(scene.camera.target) - camera_eye).normalize();
+        let right = forward.cross(Vec3::from(scene.camera.up)).normalize();
+        let up = right.cross(forward).normalize();
+        let sun = Vec3::from(scene.sun).normalize();
+        let aspect = request.settings.width as f32 / request.settings.height as f32;
+        let half_fov = (scene.camera.fov.to_radians() * 0.5).tan();
+        let sample_count = request.settings.samples_per_pixel;
         for y in 0..request.settings.height {
             if token.is_cancelled() {
                 return Err(ControlledRenderError::Cancelled);
             }
             for x in 0..request.settings.width {
-                let sample = sample_at(x, y, request.settings.width, request.settings.height);
-                let grain = noise(x, y);
+                let mut accumulated = Vec3::ZERO;
+                let mut first_albedo = Vec3::ZERO;
+                let mut first_normal = Vec3::ZERO;
+                for sample in 0..sample_count {
+                    let jitter_x = random01(request.settings.seed, x, y, sample, 0, 3);
+                    let jitter_y = random01(request.settings.seed, x, y, sample, 0, 4);
+                    let screen_x = (2.0 * (x as f32 + jitter_x) / request.settings.width as f32
+                        - 1.0)
+                        * aspect
+                        * half_fov;
+                    let screen_y = (1.0
+                        - 2.0 * (y as f32 + jitter_y) / request.settings.height as f32)
+                        * half_fov;
+                    let direction = (forward + right * screen_x + up * screen_y).normalize();
+                    let (radiance, first_hit) = trace(
+                        scene,
+                        Ray {
+                            origin: camera_eye,
+                            direction,
+                        },
+                        request.settings.max_bounces,
+                        sun,
+                        TraceSample {
+                            seed: request.settings.seed,
+                            x,
+                            y,
+                            index: sample,
+                        },
+                    );
+                    accumulated += radiance;
+                    if sample == 0 {
+                        if let Some((hit_albedo, hit_normal)) = first_hit {
+                            first_albedo = hit_albedo;
+                            first_normal = hit_normal;
+                        }
+                    }
+                }
+                let beauty_sample = accumulated / sample_count as f32;
                 beauty.push([
-                    (sample.albedo[0] * sample.illumination + grain).clamp(0.0, 1.0),
-                    (sample.albedo[1] * sample.illumination + grain).clamp(0.0, 1.0),
-                    (sample.albedo[2] * sample.illumination + grain).clamp(0.0, 1.0),
+                    beauty_sample.x.max(0.0),
+                    beauty_sample.y.max(0.0),
+                    beauty_sample.z.max(0.0),
                     1.0,
                 ]);
-                albedo.push([sample.albedo[0], sample.albedo[1], sample.albedo[2], 1.0]);
-                normal.push([sample.normal[0], sample.normal[1], sample.normal[2], 1.0]);
+                albedo.push([first_albedo.x, first_albedo.y, first_albedo.z, 1.0]);
+                normal.push([first_normal.x, first_normal.y, first_normal.z, 1.0]);
             }
             progress(EngineProgress::new(
                 request.render_id.clone(),
@@ -208,30 +449,56 @@ mod tests {
         }
     }
 
+    fn front_plane() -> Scene {
+        let mut scene = Scene::cornell();
+        scene.materials = vec![scene_graph::Material {
+            color: [0.8, 0.2, 0.1],
+            kind: 0,
+        }];
+        scene.triangles = vec![
+            Triangle {
+                vertices: [[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0]],
+                material: 0,
+            },
+            Triangle {
+                vertices: [[-5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]],
+                material: 0,
+            },
+        ];
+        scene.spheres.clear();
+        scene.camera.eye = [0.0, 0.0, 2.0];
+        scene.camera.target = [0.0, 0.0, 0.0];
+        scene.camera.up = [0.0, 1.0, 0.0];
+        scene.camera.fov = 45.0;
+        scene.sun = [0.0, 0.0, 1.0];
+        scene
+    }
+
     #[test]
-    fn returns_spatially_varying_coherent_aovs_with_requested_dimensions() {
+    fn renders_scene_geometry_into_coherent_aovs() {
         let scene = Scene::cornell();
         let mut backend: Box<dyn RendererBackend> = Box::new(MockRenderer);
-        let output = backend.render(&scene, &request(3, 2)).unwrap();
-        assert_eq!((output.width, output.height), (3, 2));
-        assert_eq!(output.beauty.len(), 6);
-        assert_eq!(output.albedo.len(), 6);
-        assert_eq!(output.normal.len(), 6);
-        assert_ne!(output.beauty[0], output.beauty[5]);
-        assert_ne!(output.albedo[0], output.albedo[5]);
-        assert_ne!(output.normal[0], output.normal[5]);
-        assert_eq!(output.albedo[0], [0.82, 0.18, 0.12, 1.0]);
-        assert_eq!(output.normal[0], [0.0, 0.0, 1.0, 1.0]);
-        assert_eq!(output.normal[5], [0.0, -0.6, 0.8, 1.0]);
+        let output = backend.render(&scene, &request(32, 24)).unwrap();
+        assert_eq!((output.width, output.height), (32, 24));
+        assert_eq!(output.beauty.len(), 32 * 24);
+        assert_eq!(output.albedo.len(), output.beauty.len());
+        assert_eq!(output.normal.len(), output.beauty.len());
+        assert!(output.albedo.iter().any(|pixel| pixel[0] > 0.0));
+        assert!(output.albedo.iter().any(|pixel| pixel[0] == 0.0));
+        assert!(output
+            .albedo
+            .iter()
+            .filter(|pixel| pixel[0] > 0.0)
+            .any(|pixel| pixel[..3] != output.albedo[0][..3]));
         assert!(output
             .beauty
             .iter()
             .flatten()
             .all(|value| value.is_finite()));
-        assert!(output
-            .normal
-            .iter()
-            .all(|n| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0).abs() < 1e-6));
+        assert!(output.normal.iter().all(|n| {
+            let length = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            length < 1e-6 || (length - 1.0).abs() < 1e-5
+        }));
         assert!(output.albedo.iter().all(|a| a[3] == 1.0));
     }
 
@@ -354,24 +621,61 @@ mod tests {
     }
 
     #[test]
-    fn albedo_is_unlit_and_noise_is_only_in_beauty() {
-        let scene = Scene::cornell();
+    fn albedo_is_scene_material_color_and_beauty_is_lit() {
+        let scene = front_plane();
         let output = MockRenderer.render(&scene, &request(8, 6)).unwrap();
-        for y in 0..6 {
-            for x in 0..8 {
-                let i = (y * 8 + x) as usize;
-                let sample = sample_at(x, y, 8, 6);
-                assert_eq!(
-                    output.albedo[i],
-                    [sample.albedo[0], sample.albedo[1], sample.albedo[2], 1.0]
-                );
-                assert!(output.beauty[i][0].is_finite());
-            }
-        }
+        assert!(output
+            .albedo
+            .iter()
+            .all(|pixel| *pixel == [0.8, 0.2, 0.1, 1.0]));
+        assert!(output
+            .normal
+            .iter()
+            .all(|pixel| pixel[2] > 0.99 && pixel[3] == 1.0));
         assert!(output
             .beauty
             .iter()
-            .zip(&output.albedo)
-            .any(|(b, a)| (b[0] - a[0]).abs() > 0.01));
+            .all(|pixel| pixel.iter().all(|v| v.is_finite())));
+        assert_ne!(output.beauty[0][0], output.albedo[0][0]);
+    }
+
+    #[test]
+    fn changing_scene_material_changes_rendered_pixels() {
+        let mut scene = front_plane();
+        let red = MockRenderer.render(&scene, &request(4, 4)).unwrap();
+        scene.materials[0].color = [0.1, 0.2, 0.9];
+        let blue = MockRenderer.render(&scene, &request(4, 4)).unwrap();
+        assert_ne!(red.albedo, blue.albedo);
+        assert_ne!(red.beauty, blue.beauty);
+    }
+
+    #[test]
+    fn moving_camera_changes_visible_scene_geometry() {
+        let mut scene = Scene::cornell();
+        let first = MockRenderer.render(&scene, &request(8, 6)).unwrap();
+        scene.camera.eye = [1.8, 1.55, 5.8];
+        scene.camera.target = [0.0, 1.3, -0.2];
+        let second = MockRenderer.render(&scene, &request(8, 6)).unwrap();
+        assert_ne!(first.albedo, second.albedo);
+    }
+
+    #[test]
+    fn sphere_intersections_write_first_hit_albedo_and_signed_normal() {
+        let mut scene = front_plane();
+        scene.triangles.clear();
+        scene.spheres = vec![scene_graph::Sphere {
+            center: [0.0, 0.0, 0.0],
+            radius: 1.0,
+            material: 0,
+        }];
+        let output = MockRenderer.render(&scene, &request(8, 6)).unwrap();
+        let center = (3 * 8 + 4) as usize;
+        assert_eq!(output.albedo[center], [0.8, 0.2, 0.1, 1.0]);
+        assert!(output.normal[center][2] > 0.8);
+        let length_squared = output.normal[center][..3]
+            .iter()
+            .map(|value| value * value)
+            .sum::<f32>();
+        assert!((length_squared - 1.0).abs() < 1e-5);
     }
 }

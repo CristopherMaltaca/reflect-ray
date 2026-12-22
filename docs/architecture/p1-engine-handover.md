@@ -8,7 +8,7 @@ Fluxo interno validado:
 
 `SceneRegistry` → `RenderJobManager` → `MockRenderer::render_controlled_typed` → AOVs completos → `CheckedDenoiser` quando habilitado → `RenderOutput` e eventos do protocolo.
 
-O `MockRenderer` não é um path tracer físico. Produz buffers sintéticos determinísticos. O denoiser mock retorna Beauty sem alteração.
+O `MockRenderer` é agora um renderer CPU simples e determinístico que intersecta triângulos e esferas da cena, gera Albedo e Normals no primeiro hit e aproxima diffuse, mirror e glass com até quatro rebotes. O nome legado `MockRenderer` foi preservado. Este caminho não é um path tracer físico de produção e ainda percorre primitivas sem BVH. O denoiser mock retorna Beauty sem alteração.
 
 ## APIs para o Dev B
 

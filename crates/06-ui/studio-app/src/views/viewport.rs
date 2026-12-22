@@ -283,7 +283,7 @@ impl StudioView {
             settings: RenderSettings {
                 width: WIDTH,
                 height: HEIGHT,
-                samples_per_pixel: 32,
+                samples_per_pixel: 4,
                 seed: self.next_render,
                 max_bounces: 2,
                 denoise: self.denoise,
@@ -475,7 +475,7 @@ impl Render for StudioView {
                     .on_click(cx.listener(|view, _, _, cx| view.load_scene(cx))),
             )
             .child(
-                button("render", "Renderizar (640 × 400)")
+                button("render", "Renderizar (640 × 400 · 4 spp)")
                     .on_click(cx.listener(|view, _, _, cx| view.start_render(cx))),
             )
             .child(

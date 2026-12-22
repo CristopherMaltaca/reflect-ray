@@ -1,5 +1,7 @@
 # P1-A3 — AOVs sintéticos
 
+> Histórico do marco P1-A3. A geração de chart abaixo foi substituída pela implementação scene-aware em `docs/architecture/p2-c-scene-aware-cpu-render.md`.
+
 O MockRenderer gera um chart para testes de viewport e transporte. Não representa a geometria nem uma renderização física da cena. A entrada Scene continua sendo validada; request fornece a resolução. Beauty, Albedo e Normals compartilham o mesmo mapeamento espacial e a ordem linear de pixels, com X crescente para a direita e Y crescente de cima para baixo, em linhas row-major.
 
 Albedo contém quatro regiões base, com cores RGB linear constantes por região e alpha 1. Beauty multiplica a cor base por uma iluminação sintética escalar que varia com coordenadas normalizadas e soma ruído de teste com amplitude máxima aproximada de ±0,02, então limita RGB a [0, 1]. O ruído usa hash inteiro fixo de X/Y, sem estado global, RNG, horário ou IDs, e aparece apenas em Beauty. Normals contém vetores matemáticos assinados no intervalo [-1,1], unitários por região, com alpha 1. Não são cores codificadas RGB para visualização.

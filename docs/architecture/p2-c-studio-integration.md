@@ -14,7 +14,7 @@ A importação ocorre em thread de fundo. Uma cena ilegível não substitui a ú
 
 ## Render, progresso e cancelamento
 
-`Start` usa 640×400, 32 spp, dois rebotes e o toggle de denoising. Eventos são aplicados apenas ao `RenderId` ativo. Progresso atualiza o status, conclusão/cancelamento/falha libera o estado ocupado. Cancelar envia `RenderCommand::Cancel` e mostra “Cancelamento solicitado” até chegar o evento terminal. O Studio mantém uma imagem anterior até um frame novo válido ser recebido.
+`Start` usa 640×400, 4 spp, dois rebotes e o toggle de denoising. O renderer CPU agora intersecta a geometria da cena, então alterar cena, câmera ou material altera a imagem. Eventos são aplicados apenas ao `RenderId` ativo. Progresso atualiza o status, conclusão/cancelamento/falha libera o estado ocupado. Cancelar envia `RenderCommand::Cancel` e mostra “Cancelamento solicitado” até chegar o evento terminal. O Studio mantém uma imagem anterior até um frame novo válido ser recebido.
 
 ## Frame, cor e viewport
 
