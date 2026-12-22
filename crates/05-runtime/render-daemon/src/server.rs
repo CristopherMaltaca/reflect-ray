@@ -7,7 +7,7 @@ use protocol::{
 };
 use std::{
     collections::{HashMap, HashSet},
-    io,
+    io::{self, Read},
     net::{Shutdown, TcpListener, TcpStream},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -257,13 +257,15 @@ fn handle_session(reader: &mut TcpStream, shared: &Arc<SharedServer>) -> io::Res
     let active = Arc::new(Mutex::new(HashSet::<RenderId>::new()));
     let statuses = Arc::new(Mutex::new(HashMap::<RenderId, RenderStatus>::new()));
     let mut forwarders = Vec::new();
+    let mut input = Vec::new();
 
     let session_result = loop {
         if shared.stopping.load(Ordering::Acquire) {
             break Ok(());
         }
-        let message = match protocol::read_message(reader) {
-            Ok(message) => message,
+        let message = match read_session_message(reader, &mut input) {
+            Ok(Some(message)) => message,
+            Ok(None) => continue,
             Err(error) => break Err(error),
         };
         match message {
@@ -432,6 +434,59 @@ fn handle_session(reader: &mut TcpStream, shared: &Arc<SharedServer>) -> io::Res
     drop(outgoing);
     let _ = writer_worker.join();
     session_result
+}
+
+/// Reads one framed message while retaining partial bytes across socket timeouts.
+/// A timeout with no complete message is an idle poll, not a disconnect.
+fn read_session_message<R: Read>(
+    reader: &mut R,
+    buffer: &mut Vec<u8>,
+) -> io::Result<Option<TransportMessage>> {
+    loop {
+        if buffer.len() >= 4 {
+            let length = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+            if length == 0 || length > protocol::MAX_WIRE_MESSAGE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "comprimento de mensagem inválido ou excessivo",
+                ));
+            }
+            let frame_length = 4_usize.checked_add(length).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "comprimento de frame excedido")
+            })?;
+            if buffer.len() >= frame_length {
+                let body = &buffer[4..frame_length];
+                let message: TransportMessage = serde_json::from_slice(body).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                })?;
+                message
+                    .validate()
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+                buffer.drain(..frame_length);
+                return Ok(Some(message));
+            }
+        }
+
+        let mut chunk = [0_u8; 8192];
+        match reader.read(&mut chunk) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "conexão encerrada durante leitura da mensagem",
+                ));
+            }
+            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Ok(None)
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn forward_events(
@@ -638,6 +693,62 @@ mod tests {
     use scene_graph::contracts::{CameraId, SceneId};
     use scene_graph::Scene;
     use std::io::Write;
+
+    struct PausingReader {
+        bytes: Vec<u8>,
+        offset: usize,
+        pause_at: usize,
+        paused: bool,
+    }
+
+    impl std::io::Read for PausingReader {
+        fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
+            if self.offset >= self.pause_at && !self.paused {
+                self.paused = true;
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            let count = output
+                .len()
+                .min(self.bytes.len().saturating_sub(self.offset))
+                .min(
+                    if self.paused {
+                        self.bytes.len()
+                    } else {
+                        self.pause_at
+                    }
+                    .saturating_sub(self.offset),
+                );
+            if count == 0 {
+                return Ok(0);
+            }
+            output[..count].copy_from_slice(&self.bytes[self.offset..self.offset + count]);
+            self.offset += count;
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn session_timeout_keeps_partial_message_for_the_next_read() {
+        let message = TransportMessage::Hello {
+            version: CURRENT_VERSION,
+        };
+        let mut bytes = Vec::new();
+        protocol::write_message(&mut bytes, &message).unwrap();
+        let mut reader = PausingReader {
+            pause_at: 7,
+            bytes,
+            offset: 0,
+            paused: false,
+        };
+        let mut buffer = Vec::new();
+        assert!(read_session_message(&mut reader, &mut buffer)
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            read_session_message(&mut reader, &mut buffer).unwrap(),
+            Some(TransportMessage::Hello { version }) if version.major == CURRENT_VERSION.major
+        ));
+    }
 
     fn request(
         render_id: &str,

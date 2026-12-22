@@ -12,7 +12,7 @@ Cada conexão deve começar com `Hello` usando a versão principal compatível. 
 
 São tratados `RegisterScene`, `RemoveScene`, `Start`, `Cancel`, `GetStatus` e `Ping`. `Shutdown` remoto responde `InvalidRequest`; o encerramento do processo fica sob controle do host. O registro de cenas é isolado por conexão. IDs repetidos na mesma sessão são rejeitados e cenas desconhecidas geram `SceneUnavailable`. Remover o registro não invalida uma cena já resolvida por um render, pois o trabalho mantém sua referência compartilhada.
 
-A fila de saída é limitada a duas mensagens. Progresso pode ser descartado quando essa fila estiver cheia, enquanto respostas, falhas, frames e estados terminais usam envio com backpressure. Há limite de dois renders ativos por sessão. O servidor limita clientes ao loopback e aplica timeouts de leitura e escrita.
+A fila de saída é limitada a duas mensagens. Progresso pode ser descartado quando essa fila estiver cheia, enquanto respostas, falhas, frames e estados terminais usam envio com backpressure. Há limite de dois renders ativos por sessão. O servidor limita clientes ao loopback e usa timeout de leitura como polling de shutdown. Um timeout ocioso mantém a sessão viva, e bytes parciais de uma mensagem são preservados para a leitura seguinte.
 
 ## Pipeline e pixels
 
