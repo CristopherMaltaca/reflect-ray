@@ -4980,6 +4980,7 @@ dependencies = [
  "futures-channel",
  "futures-executor",
  "futures-util",
+ "glam",
  "gpui",
  "gpui_platform",
  "protocol",
