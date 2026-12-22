@@ -1,15 +1,18 @@
 use crate::state::project_state::ProjectState;
 use gpui::{
-    div, prelude::*, px, rgb, size, App, Bounds, Context, Render, Window, WindowBounds,
-    WindowOptions,
+    div, img, prelude::*, px, relative, rgb, size, App, Bounds, Context, ImageFrame, ImageSource,
+    Render, RenderImage, Window, WindowBounds, WindowOptions,
 };
 use protocol::{RenderId, RenderRequest, RenderSettings};
 use scene_graph::contracts::{CameraId, SceneId};
+use std::{sync::Arc, time::Duration};
 
 struct StudioView {
     state: ProjectState,
     next_id: u64,
     message: String,
+    displayed_image: Option<Arc<RenderImage>>,
+    displayed_render_id: Option<RenderId>,
 }
 
 impl StudioView {
@@ -18,6 +21,8 @@ impl StudioView {
             state: ProjectState::default(),
             next_id: 1,
             message: "Cliente mock local pronto (sem GPU)".into(),
+            displayed_image: None,
+            displayed_render_id: None,
         }
     }
 
@@ -37,6 +42,8 @@ impl StudioView {
             },
         };
         self.next_id += 1;
+        self.displayed_image = None;
+        self.displayed_render_id = None;
         let started = self.state.start_render(request);
         let did_start = started.is_ok();
         self.message = match started {
@@ -68,7 +75,37 @@ impl StudioView {
             }
             Err(error) => format!("Falha ao consultar estado: {}", error.message),
         };
+        self.sync_image();
         cx.notify();
+    }
+
+    fn sync_image(&mut self) {
+        let Some(image) = self.state.render.image.as_ref() else {
+            if self.state.render.image_error.is_some() {
+                self.displayed_image = None;
+                self.displayed_render_id = None;
+            }
+            return;
+        };
+        if self.displayed_render_id.as_ref() == Some(&image.render_id) {
+            return;
+        }
+        match ImageFrame::from_bgra(
+            image.width,
+            image.height,
+            image.pixels_bgra.clone(),
+            Duration::ZERO,
+        ) {
+            Ok(frame) => {
+                self.displayed_image = Some(Arc::new(RenderImage::from_frames([frame])));
+                self.displayed_render_id = Some(image.render_id.clone());
+            }
+            Err(error) => {
+                self.displayed_image = None;
+                self.displayed_render_id = None;
+                self.message = format!("Falha ao carregar imagem do viewport: {error}");
+            }
+        }
     }
 
     fn advance_one(&mut self) {
@@ -79,11 +116,12 @@ impl StudioView {
             Ok(false) => self.message = "Nenhum evento pendente".into(),
             Err(error) => self.message = format!("Falha ao receber evento: {}", error.message),
         }
+        self.sync_image();
     }
 }
 
 impl Render for StudioView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let button = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -101,43 +139,89 @@ impl Render for StudioView {
             .map(|value| format!("{:.0}%", value.fraction * 100.0))
             .unwrap_or_else(|| "—".into());
         let error = self.state.render.error.clone().unwrap_or_default();
+        let image_error = self.state.render.image_error.clone().unwrap_or_default();
+        let viewport = window.viewport_size();
+        let fitted = self.state.render.image.as_ref().and_then(|image| {
+            crate::state::project_state::fit_image_size(
+                image.width,
+                image.height,
+                viewport.width.as_f32() * 0.72,
+                (viewport.height.as_f32() - 32.0).max(0.0),
+            )
+        });
+        let viewport_content = if let (Some(image), Some(fitted)) = (&self.displayed_image, fitted)
+        {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .child(
+                    img(ImageSource::Render(image.clone()))
+                        .w(px(fitted.width))
+                        .h(px(fitted.height)),
+                )
+                .child("Prévia de demonstração local do mock; não é saída do renderer")
+                .into_any_element()
+        } else {
+            div()
+                .child("Nenhuma imagem de renderização disponível")
+                .into_any_element()
+        };
 
         div()
             .size_full()
             .flex()
-            .flex_col()
-            .gap_4()
-            .p_6()
             .bg(rgb(0x171a20))
             .text_color(rgb(0xe5e7eb))
-            .child("Reflect-Ray · cliente de render")
-            .child("Cliente IPC em processo. O mock não usa GPU nem modelos.")
             .child(
-                button("start-mock", "Iniciar mock")
-                    .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
+                div()
+                    .w(relative(0.72))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(0x101216))
+                    .child(viewport_content),
             )
             .child(
-                button("cancel-mock", "Cancelar")
-                    .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                div()
+                    .w(relative(0.28))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .child("Reflect-Ray · cliente de render")
+                    .child("Cliente IPC em processo; mock sem GPU ou modelos.")
+                    .child(
+                        button("start-mock", "Iniciar mock")
+                            .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
+                    )
+                    .child(
+                        button("cancel-mock", "Cancelar")
+                            .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                    )
+                    .child(
+                        button("status-mock", "Consultar estado")
+                            .on_click(cx.listener(|view, _, _, cx| view.query_status(cx))),
+                    )
+                    .child(
+                        button("next-event", "Receber próximo evento").on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.advance_one();
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(format!(
+                        "Estado: {:?} · Progresso: {progress}",
+                        self.state.render.status
+                    ))
+                    .child(error)
+                    .child(image_error)
+                    .child(self.message.clone()),
             )
-            .child(
-                button("status-mock", "Consultar estado")
-                    .on_click(cx.listener(|view, _, _, cx| view.query_status(cx))),
-            )
-            .child(
-                button("next-event", "Receber próximo evento").on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.advance_one();
-                        cx.notify();
-                    },
-                )),
-            )
-            .child(format!(
-                "Estado: {:?} · Progresso: {progress}",
-                self.state.render.status
-            ))
-            .child(error)
-            .child(self.message.clone())
     }
 }
 

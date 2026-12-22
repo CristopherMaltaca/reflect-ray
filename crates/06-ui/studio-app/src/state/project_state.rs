@@ -2,12 +2,64 @@
 use crate::state::ipc_client::{IpcClient, MockIpcClient};
 use protocol::{IpcError, RenderEvent, RenderId, RenderProgress, RenderRequest, RenderStatus};
 
+const MOCK_PREVIEW_ASSET: &[u8] = include_bytes!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/mock-render.ppm"
+));
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewOrigin {
+    MockDemoAsset,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewportImage {
+    pub render_id: RenderId,
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed BGRA8 pixels for GPUI's `ImageFrame` API.
+    pub pixels_bgra: Vec<u8>,
+    pub origin: PreviewOrigin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FittedImageSize {
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Fits an image inside the viewport without changing its aspect ratio or cropping it.
+pub fn fit_image_size(
+    image_width: u32,
+    image_height: u32,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> Option<FittedImageSize> {
+    if image_width == 0
+        || image_height == 0
+        || !viewport_width.is_finite()
+        || !viewport_height.is_finite()
+        || viewport_width <= 0.0
+        || viewport_height <= 0.0
+    {
+        return None;
+    }
+    let scale = (viewport_width / image_width as f32).min(viewport_height / image_height as f32);
+    Some(FittedImageSize {
+        width: image_width as f32 * scale,
+        height: image_height as f32 * scale,
+    })
+}
+
 #[derive(Clone, Debug)]
 pub struct RenderSession {
     pub render_id: Option<RenderId>,
     pub status: RenderStatus,
     pub progress: Option<RenderProgress>,
     pub error: Option<String>,
+    pub image: Option<ViewportImage>,
+    pub image_error: Option<String>,
+    frame_metadata_received: bool,
 }
 
 impl Default for RenderSession {
@@ -17,6 +69,9 @@ impl Default for RenderSession {
             status: RenderStatus::Idle,
             progress: None,
             error: None,
+            image: None,
+            image_error: None,
+            frame_metadata_received: false,
         }
     }
 }
@@ -34,6 +89,9 @@ impl ProjectState {
             status: RenderStatus::Preparing,
             progress: None,
             error: None,
+            image: None,
+            image_error: None,
+            frame_metadata_received: false,
         };
         if let Err(error) = self.client.start(request) {
             self.fail(error.message.clone());
@@ -137,12 +195,28 @@ impl ProjectState {
                     }
                 }
             }
-            RenderEvent::FrameReady { .. } => {}
-            RenderEvent::Completed { .. } => self.transition(RenderStatus::Completed),
+            RenderEvent::FrameReady { .. } => {
+                self.render.frame_metadata_received = true;
+                self.render.image = None;
+                self.render.image_error = Some(
+                    "FrameReady contém metadata, mas o protocolo atual não transporta pixels"
+                        .into(),
+                );
+            }
+            RenderEvent::Completed { render_id } => {
+                self.transition(RenderStatus::Completed);
+                if !self.render.frame_metadata_received {
+                    match decode_mock_preview(Some(MOCK_PREVIEW_ASSET), render_id) {
+                        Ok(image) => self.render.image = Some(image),
+                        Err(error) => self.render.image_error = Some(error),
+                    }
+                }
+            }
             RenderEvent::Cancelled { .. } => self.transition(RenderStatus::Cancelled),
             RenderEvent::Failed { error, .. } => {
                 self.render.status = RenderStatus::Failed;
                 self.render.error = Some(error.message);
+                self.render.image = None;
             }
         }
     }
@@ -163,10 +237,78 @@ impl ProjectState {
     }
 }
 
+fn decode_mock_preview(bytes: Option<&[u8]>, render_id: RenderId) -> Result<ViewportImage, String> {
+    let bytes = bytes.ok_or_else(|| "asset mock indisponível".to_string())?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|error| format!("asset mock inválido: {error}"))?;
+    let uncommented = text
+        .lines()
+        .map(|line| line.split('#').next().unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut tokens = uncommented.split_whitespace();
+    if tokens.next() != Some("P3") {
+        return Err("formato de asset mock inválido: esperado P3".into());
+    }
+    let width = parse_ppm_number(tokens.next(), "largura")?;
+    let height = parse_ppm_number(tokens.next(), "altura")?;
+    let max_value = parse_ppm_number(tokens.next(), "valor máximo")?;
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 4096
+        || max_value == 0
+        || max_value > 65535
+    {
+        return Err("dimensões ou faixa do asset mock inválidas".into());
+    }
+    let pixel_count = (width as usize)
+        .checked_mul(height as usize)
+        .ok_or_else(|| "dimensões do asset mock excedem o limite".to_string())?;
+    let expected_bytes = pixel_count
+        .checked_mul(4)
+        .ok_or_else(|| "asset mock grande demais".to_string())?;
+    let mut pixels_bgra = Vec::with_capacity(pixel_count * 4);
+    for _ in 0..pixel_count {
+        let red = parse_ppm_number(tokens.next(), "canal vermelho")?;
+        let green = parse_ppm_number(tokens.next(), "canal verde")?;
+        let blue = parse_ppm_number(tokens.next(), "canal azul")?;
+        if [red, green, blue]
+            .into_iter()
+            .any(|value| value > max_value)
+        {
+            return Err("canal de cor fora da faixa no asset mock".into());
+        }
+        let to_byte = |value: u32| {
+            ((u64::from(value) * 255 + u64::from(max_value) / 2) / u64::from(max_value)) as u8
+        };
+        pixels_bgra.extend_from_slice(&[to_byte(blue), to_byte(green), to_byte(red), 255]);
+    }
+    if tokens.next().is_some() || pixels_bgra.len() != expected_bytes {
+        return Err("quantidade de pixels inválida no asset mock".into());
+    }
+    Ok(ViewportImage {
+        render_id,
+        width,
+        height,
+        pixels_bgra,
+        origin: PreviewOrigin::MockDemoAsset,
+    })
+}
+
+fn parse_ppm_number(token: Option<&str>, label: &str) -> Result<u32, String> {
+    token
+        .ok_or_else(|| format!("asset mock sem {label}"))?
+        .parse::<u32>()
+        .map_err(|_| format!("{label} inválido no asset mock"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::RenderSettings;
+    use protocol::{
+        ColorSpace, FrameBufferMetadata, FrameId, FrameKind, PixelFormat, RenderSettings,
+    };
     use scene_graph::contracts::{CameraId, SceneId};
 
     fn request(id: &str) -> RenderRequest {
@@ -260,5 +402,89 @@ mod tests {
         state.query_render_status().unwrap();
         state.pump_all().unwrap();
         assert_eq!(state.render.status, RenderStatus::Completed);
+    }
+
+    #[test]
+    fn image_starts_empty_and_completed_mock_render_loads_labeled_local_preview() {
+        let mut state = ProjectState::default();
+        assert!(state.render.image.is_none());
+        state.start_render(request("render-image")).unwrap();
+        state.pump_all().unwrap();
+        let image = state.render.image.as_ref().unwrap();
+        assert_eq!(image.render_id.0, "render-image");
+        assert_eq!(image.origin, PreviewOrigin::MockDemoAsset);
+        assert_eq!((image.width, image.height), (48, 30));
+        assert_eq!(image.pixels_bgra.len(), (48 * 30 * 4) as usize);
+    }
+
+    #[test]
+    fn latest_render_replaces_its_preview_and_obsolete_events_are_ignored() {
+        let mut state = ProjectState::default();
+        state.start_render(request("render-old")).unwrap();
+        state.pump_all().unwrap();
+        assert_eq!(
+            state.render.image.as_ref().unwrap().render_id.0,
+            "render-old"
+        );
+
+        state.start_render(request("render-new")).unwrap();
+        assert!(state.render.image.is_none());
+        state.pump_all().unwrap();
+        assert_eq!(
+            state.render.image.as_ref().unwrap().render_id.0,
+            "render-new"
+        );
+
+        state.start_render(request("render-newest")).unwrap();
+        state.start_render(request("render-current")).unwrap();
+        state.pump_all().unwrap();
+        assert_eq!(
+            state.render.image.as_ref().unwrap().render_id.0,
+            "render-current"
+        );
+    }
+
+    #[test]
+    fn frame_metadata_without_pixels_is_not_misrepresented_as_a_renderer_image() {
+        let mut state = ProjectState::default();
+        state.start_render(request("render-metadata")).unwrap();
+        state.mock_mut().inject_event(RenderEvent::FrameReady {
+            metadata: FrameBufferMetadata {
+                render_id: RenderId("render-metadata".into()),
+                sequence: 1,
+                width: 48,
+                height: 30,
+                row_stride_bytes: 192,
+                pixel_format: PixelFormat::Rgba8Unorm,
+                frame_id: FrameId("frame-1".into()),
+                kind: FrameKind::Beauty,
+                color_space: ColorSpace::Srgb,
+                buffer_size_bytes: 5760,
+            },
+        });
+        state.pump_all().unwrap();
+        assert!(state.render.image.is_none());
+        assert!(state
+            .render
+            .image_error
+            .as_deref()
+            .unwrap()
+            .contains("não transporta pixels"));
+    }
+
+    #[test]
+    fn invalid_or_missing_mock_image_is_reported_without_panicking() {
+        assert!(decode_mock_preview(Some(b"not an image"), RenderId("r".into())).is_err());
+        let error = decode_mock_preview(None, RenderId("r".into()));
+        assert_eq!(error.unwrap_err(), "asset mock indisponível");
+    }
+
+    #[test]
+    fn viewport_fit_preserves_aspect_ratio_without_cropping() {
+        let fitted = fit_image_size(1600, 900, 800.0, 700.0).unwrap();
+        assert_eq!(fitted.width, 800.0);
+        assert_eq!(fitted.height, 450.0);
+        assert!((fitted.width / fitted.height - 16.0 / 9.0).abs() < f32::EPSILON);
+        assert!(fit_image_size(0, 10, 800.0, 700.0).is_none());
     }
 }
