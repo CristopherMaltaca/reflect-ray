@@ -1,4 +1,6 @@
+mod mock;
 mod pipeline;
+pub use mock::MockRenderer;
 pub use pipeline::render;
 
 use anyhow::Result;
