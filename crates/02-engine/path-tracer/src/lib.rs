@@ -2,6 +2,7 @@ mod mock;
 mod pipeline;
 pub use control::{CancellationToken, EngineProgress};
 mod control;
+pub use mock::ControlledRenderError;
 pub use mock::MockRenderer;
 pub use pipeline::render;
 

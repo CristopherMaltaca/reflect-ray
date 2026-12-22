@@ -35,6 +35,14 @@ pub const MAX_MOCK_PIXELS: usize = 1_048_576;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MockRenderer;
 
+/// Typed outcome for controlled rendering, distinguishing cooperative cancellation
+/// from an operational renderer error without inspecting error text or token state.
+#[derive(Debug)]
+pub enum ControlledRenderError {
+    Cancelled,
+    Failed(RenderError),
+}
+
 #[derive(Clone, Copy)]
 struct Sample {
     albedo: [f32; 3],
@@ -94,28 +102,52 @@ impl RendererBackend for MockRenderer {
         token: &CancellationToken,
         progress: &mut dyn FnMut(EngineProgress),
     ) -> Result<Aovs, RenderError> {
+        self.render_controlled_typed(scene, request, token, progress)
+            .map_err(|error| match error {
+                ControlledRenderError::Cancelled => cancelled_error(),
+                ControlledRenderError::Failed(error) => error,
+            })
+    }
+}
+
+impl MockRenderer {
+    /// Controlled form with an unambiguous cancellation result for runtime adapters.
+    pub fn render_controlled_typed(
+        &mut self,
+        scene: &Scene,
+        request: &RenderRequest,
+        token: &CancellationToken,
+        progress: &mut dyn FnMut(EngineProgress),
+    ) -> Result<Aovs, ControlledRenderError> {
         if token.is_cancelled() {
-            return Err(cancelled_error());
+            return Err(ControlledRenderError::Cancelled);
         }
-        scene.validate().map_err(|error| RenderError {
-            code: RenderErrorCode::InvalidScene,
-            message: error.to_string(),
+        scene.validate().map_err(|error| {
+            ControlledRenderError::Failed(RenderError {
+                code: RenderErrorCode::InvalidScene,
+                message: error.to_string(),
+            })
         })?;
-        request.settings.validate()?;
+        request
+            .settings
+            .validate()
+            .map_err(ControlledRenderError::Failed)?;
         let pixels = (request.settings.width as usize)
             .checked_mul(request.settings.height as usize)
-            .ok_or_else(|| RenderError {
-                code: RenderErrorCode::InvalidSettings,
-                message: "Dimensões excedem o espaço de endereçamento".into(),
+            .ok_or_else(|| {
+                ControlledRenderError::Failed(RenderError {
+                    code: RenderErrorCode::InvalidSettings,
+                    message: "Dimensões excedem o espaço de endereçamento".into(),
+                })
             })?;
         if pixels > MAX_MOCK_PIXELS {
-            return Err(RenderError {
+            return Err(ControlledRenderError::Failed(RenderError {
                 code: RenderErrorCode::InvalidSettings,
                 message: format!("Mock limita imagens a {MAX_MOCK_PIXELS} pixels"),
-            });
+            }));
         }
         if token.is_cancelled() {
-            return Err(cancelled_error());
+            return Err(ControlledRenderError::Cancelled);
         }
 
         let mut beauty = Vec::with_capacity(pixels);
@@ -123,7 +155,7 @@ impl RendererBackend for MockRenderer {
         let mut normal = Vec::with_capacity(pixels);
         for y in 0..request.settings.height {
             if token.is_cancelled() {
-                return Err(cancelled_error());
+                return Err(ControlledRenderError::Cancelled);
             }
             for x in 0..request.settings.width {
                 let sample = sample_at(x, y, request.settings.width, request.settings.height);

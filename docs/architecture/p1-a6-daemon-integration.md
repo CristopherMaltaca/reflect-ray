@@ -18,9 +18,15 @@ O fluxo do worker é `MockRenderer.render_controlled` → AOVs validados → `Ch
 
 ## Cancelamento e erros
 
-O engine expõe cancelamento como `RenderErrorCode::InternalError`. No worker, `Cancelled` só é emitido quando o token daquele trabalho está sinalizado e o renderer retorna `InternalError`, combinação correspondente ao caminho cooperativo atual. Um `InternalError` sem token sinalizado continua sendo `Failed`. A API síncrona legada não permite cancelar concorrentemente através da mesma instância mutável enquanto `start` está bloqueado.
+O método legado `RendererBackend::render_controlled` continua retornando `RenderError`, com cancelamento representado por `InternalError`. O caminho interno agora usa `MockRenderer::render_controlled_typed`, que retorna `ControlledRenderError::Cancelled` somente nos pontos em que o próprio renderer observou o token, ou `ControlledRenderError::Failed(RenderError)` para erros operacionais. O runtime não infere cancelamento a partir do estado do token nem compara mensagens. Assim, um erro operacional `InternalError` que ocorra depois de o token ser sinalizado permanece `Failed`.
 
-O denoiser simulado é de passagem direta e pode falhar em validação. Essas falhas são publicadas como `NeuralFailure`. A implementação atual não injeta implementações alternativas de renderer/denoiser no manager, portanto falhas artificiais desses componentes são cobertas nos crates próprios, enquanto os testes do daemon verificam caminho normal, validação de cena, progresso, cancelamento e terminais.
+O denoiser simulado é de passagem direta e pode falhar em validação. Essas falhas são publicadas como `NeuralFailure`. O pipeline interno é abstraído por um contrato privado para permitir falhas controladas nos testes, sem mudar a API pública do manager.
+
+## Testes de concorrência
+
+Os testes injetam um pipeline controlável que sinaliza `started` e aguarda um canal `release`, ambos com timeouts defensivos. Isso permite solicitar cancelamento enquanto o worker está comprovadamente dentro do renderer e só então liberá-lo. Os casos verificam cancelamento cooperativo sem saída parcial, erro operacional antes do cancelamento, erro operacional `InternalError` após sinalizar o token, falha do denoiser e um único terminal. O teste de shutdown mantém o worker parado no canal, inicia shutdown, aguarda o job deixar de ser endereçável (o token já foi sinalizado antes do drain), libera o worker e confirma que o join termina e só há um terminal.
+
+O Engine mantém a chamada compatível que converte `Cancelled` para `InternalError`; consumidores que precisem distinguir a causa devem usar a nova API tipada do `MockRenderer`. Outros backends ainda precisarão oferecer uma distinção tipada equivalente antes de serem usados nesse runtime.
 
 ## Compatibilidade e limites
 
