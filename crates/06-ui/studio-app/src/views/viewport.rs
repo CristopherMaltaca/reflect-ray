@@ -1,14 +1,16 @@
 use crate::state::project_state::ProjectState;
+use crate::state::render_controls::{actions_for, RenderConfigDraft};
 use gpui::{
     div, img, prelude::*, px, relative, rgb, size, App, Bounds, Context, ImageFrame, ImageSource,
-    Render, RenderImage, Window, WindowBounds, WindowOptions,
+    InteractiveElement, Render, RenderImage, Window, WindowBounds, WindowOptions,
 };
-use protocol::{RenderId, RenderRequest, RenderSettings, RenderStatus};
+use protocol::{RenderId, RenderRequest, RenderStatus};
 use scene_graph::contracts::{CameraId, SceneId};
 use std::{sync::Arc, time::Duration};
 
 struct StudioView {
     state: ProjectState,
+    config: RenderConfigDraft,
     next_id: u64,
     message: String,
     displayed_image: Option<Arc<RenderImage>>,
@@ -19,6 +21,7 @@ impl StudioView {
     fn new() -> Self {
         Self {
             state: ProjectState::default(),
+            config: RenderConfigDraft::default(),
             next_id: 1,
             message: "Cliente mock local pronto (sem GPU)".into(),
             displayed_image: None,
@@ -27,19 +30,21 @@ impl StudioView {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.config.validate() {
+            self.message = format!("Configuração inválida: {error}");
+            cx.notify();
+            return;
+        }
+        if !actions_for(self.state.render.status).can_start {
+            self.message = "Aguarde a renderização atual terminar".into();
+            cx.notify();
+            return;
+        }
         let request = RenderRequest {
             render_id: RenderId(format!("mock-{}", self.next_id)),
             scene_id: SceneId("mock-scene".into()),
             camera_id: CameraId("default".into()),
-            settings: RenderSettings {
-                width: 640,
-                height: 400,
-                samples_per_pixel: 1,
-                seed: 0,
-                max_bounces: 2,
-                denoise: false,
-                upscale: false,
-            },
+            settings: self.config.settings,
         };
         self.next_id += 1;
         self.displayed_image = None;
@@ -57,6 +62,11 @@ impl StudioView {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if !actions_for(self.state.render.status).can_cancel {
+            self.message = "Não há renderização ativa para cancelar".into();
+            cx.notify();
+            return;
+        }
         self.message = match self.state.cancel_render() {
             Ok(()) => {
                 let _ = self.state.pump_all();
@@ -68,6 +78,11 @@ impl StudioView {
     }
 
     fn query_status(&mut self, cx: &mut Context<Self>) {
+        if !actions_for(self.state.render.status).can_query {
+            self.message = "Ainda não há renderização para consultar".into();
+            cx.notify();
+            return;
+        }
         self.message = match self.state.query_render_status() {
             Ok(()) => {
                 let _ = self.state.pump_all();
@@ -133,6 +148,7 @@ impl Render for StudioView {
                 .child(label)
         };
         let render_status = self.state.render.status;
+        let actions = actions_for(render_status);
         let status_label = match render_status {
             RenderStatus::Idle => "Pronto para renderizar",
             RenderStatus::Preparing => "Preparando renderização…",
@@ -151,6 +167,24 @@ impl Render for StudioView {
         };
         let error = self.state.render.error.clone().unwrap_or_default();
         let image_error = self.state.render.image_error.clone().unwrap_or_default();
+        let settings_summary = format!(
+            "{}×{} · {} amostras · {} rebotes · seed {} · denoise {} · upscale {}",
+            self.config.settings.width,
+            self.config.settings.height,
+            self.config.settings.samples_per_pixel,
+            self.config.settings.max_bounces,
+            self.config.settings.seed,
+            if self.config.settings.denoise {
+                "sim"
+            } else {
+                "não"
+            },
+            if self.config.settings.upscale {
+                "sim"
+            } else {
+                "não"
+            },
+        );
         let viewport = window.viewport_size();
         let fitted = self.state.render.image.as_ref().and_then(|image| {
             crate::state::project_state::fit_image_size(
@@ -197,25 +231,176 @@ impl Render for StudioView {
             )
             .child(
                 div()
+                    .id("studio-controls")
                     .w(relative(0.28))
                     .h_full()
+                    .overflow_y_scroll()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .p_4()
                     .child("Reflect-Ray · cliente de render")
                     .child("Cliente IPC em processo; mock sem GPU ou modelos.")
+                    .child("Configuração da renderização")
+                    .child(settings_summary)
                     .child(
-                        button("start-mock", "Iniciar mock")
-                            .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("width-down", "Largura −").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.width =
+                                        view.config.settings.width.saturating_sub(1).max(1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(button("width-up", "Largura +").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.width =
+                                        view.config.settings.width.saturating_add(1);
+                                    cx.notify();
+                                },
+                            ))),
                     )
                     .child(
-                        button("cancel-mock", "Cancelar")
-                            .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("height-down", "Altura −").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.height =
+                                        view.config.settings.height.saturating_sub(1).max(1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(button("height-up", "Altura +").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.height =
+                                        view.config.settings.height.saturating_add(1);
+                                    cx.notify();
+                                },
+                            ))),
                     )
                     .child(
-                        button("status-mock", "Consultar estado")
-                            .on_click(cx.listener(|view, _, _, cx| view.query_status(cx))),
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("samples-down", "Amostras −").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.samples_per_pixel = view
+                                        .config
+                                        .settings
+                                        .samples_per_pixel
+                                        .saturating_sub(1)
+                                        .max(1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(button("samples-up", "Amostras +").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.samples_per_pixel =
+                                        view.config.settings.samples_per_pixel.saturating_add(1);
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(button("bounces-down", "Rebotes −").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.max_bounces =
+                                        view.config.settings.max_bounces.saturating_sub(1).max(1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(button("bounces-up", "Rebotes +").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.max_bounces =
+                                        view.config.settings.max_bounces.saturating_add(1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(button("seed-up", "Seed +1").on_click(cx.listener(
+                                |view, _, _, cx| {
+                                    view.config.settings.seed =
+                                        view.config.settings.seed.saturating_add(1);
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                button(
+                                    "toggle-denoise",
+                                    if self.config.settings.denoise {
+                                        "Denoise: sim"
+                                    } else {
+                                        "Denoise: não"
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.config.settings.denoise =
+                                            !view.config.settings.denoise;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                button(
+                                    "toggle-upscale",
+                                    if self.config.settings.upscale {
+                                        "Upscale: sim"
+                                    } else {
+                                        "Upscale: não"
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        view.config.settings.upscale =
+                                            !view.config.settings.upscale;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    )
+                    .child(
+                        button(
+                            "start-mock",
+                            if actions.can_start {
+                                "Iniciar renderização mock"
+                            } else {
+                                "Renderização em andamento"
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
+                    )
+                    .child(
+                        button(
+                            "cancel-mock",
+                            if actions.can_cancel {
+                                "Cancelar renderização"
+                            } else {
+                                "Cancelar (indisponível)"
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.cancel(cx))),
+                    )
+                    .child(
+                        button(
+                            "status-mock",
+                            if actions.can_query {
+                                "Consultar estado"
+                            } else {
+                                "Consultar (indisponível)"
+                            },
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| view.query_status(cx))),
                     )
                     .child(
                         button("next-event", "Receber próximo evento").on_click(cx.listener(

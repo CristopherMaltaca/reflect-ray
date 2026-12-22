@@ -84,6 +84,17 @@ pub struct ProjectState {
 
 impl ProjectState {
     pub fn start_render(&mut self, request: RenderRequest) -> Result<(), IpcError> {
+        if matches!(
+            self.render.status,
+            RenderStatus::Preparing
+                | RenderStatus::Rendering
+                | RenderStatus::Denoising
+                | RenderStatus::Upscaling
+        ) {
+            return Err(IpcError {
+                message: "já existe uma renderização em andamento".into(),
+            });
+        }
         self.render = RenderSession {
             render_id: Some(request.render_id.clone()),
             status: RenderStatus::Preparing,
@@ -363,6 +374,37 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_start_is_rejected_and_new_render_can_start_after_cancellation() {
+        let mut state = ProjectState::default();
+        state.start_render(request("render-first")).unwrap();
+        let duplicate = state.start_render(request("render-duplicate"));
+        assert!(duplicate.unwrap_err().message.contains("em andamento"));
+        state.cancel_render().unwrap();
+        state.pump_all().unwrap();
+        assert_eq!(state.render.status, RenderStatus::Cancelled);
+        state.start_render(request("render-second")).unwrap();
+        assert_eq!(state.render.render_id.as_ref().unwrap().0, "render-second");
+    }
+
+    #[test]
+    fn sent_request_keeps_its_settings_after_draft_changes() {
+        let mut state = ProjectState::default();
+        let mut sent = request("render-snapshot");
+        sent.settings.width = 1280;
+        sent.settings.samples_per_pixel = 8;
+        state.start_render(sent).unwrap();
+
+        // A later UI edit builds the next draft; it cannot mutate the owned request.
+        let mut next_draft = request("unused-draft").settings;
+        next_draft.width = 320;
+        next_draft.samples_per_pixel = 2;
+        let captured = state.mock_mut().last_request().unwrap();
+        assert_eq!(captured.settings.width, 1280);
+        assert_eq!(captured.settings.samples_per_pixel, 8);
+        assert_ne!(captured.settings.width, next_draft.width);
+    }
+
+    #[test]
     fn communication_failure_is_visible_in_state() {
         let mut state = ProjectState::default();
         state.mock_mut().fail_next_send("falha de teste");
@@ -392,11 +434,12 @@ mod tests {
     fn starting_a_new_render_keeps_old_events_out_of_the_new_session() {
         let mut state = ProjectState::default();
         state.start_render(request("render-old")).unwrap();
+        state.pump_all().unwrap();
         state.start_render(request("render-new")).unwrap();
         assert!(state.poll_one().unwrap());
         assert_eq!(state.render.render_id.as_ref().unwrap().0, "render-new");
         assert_eq!(state.render.status, RenderStatus::Preparing);
-        assert_eq!(state.stale_event_count(), 5);
+        assert_eq!(state.stale_event_count(), 0);
     }
 
     #[test]
@@ -440,6 +483,7 @@ mod tests {
         );
 
         state.start_render(request("render-newest")).unwrap();
+        state.pump_all().unwrap();
         state.start_render(request("render-current")).unwrap();
         state.pump_all().unwrap();
         assert_eq!(

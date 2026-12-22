@@ -154,6 +154,8 @@ pub struct MockIpcClient {
     fail_next_send: Option<String>,
     fail_next_receive: Option<String>,
     fail_next_render: bool,
+    #[cfg(test)]
+    last_request: Option<RenderRequest>,
 }
 
 impl MockIpcClient {
@@ -176,6 +178,11 @@ impl MockIpcClient {
     pub fn inject_event(&mut self, event: RenderEvent) {
         self.events.push_back(event);
     }
+
+    #[cfg(test)]
+    pub fn last_request(&self) -> Option<&RenderRequest> {
+        self.last_request.as_ref()
+    }
 }
 
 impl RenderIpc for MockIpcClient {
@@ -185,6 +192,10 @@ impl RenderIpc for MockIpcClient {
         }
         match command {
             RenderCommand::Start(request) => {
+                #[cfg(test)]
+                {
+                    self.last_request = Some(request.clone());
+                }
                 let id = request.render_id;
                 self.statuses.insert(id.clone(), RenderStatus::Preparing);
                 if std::mem::take(&mut self.fail_next_render) {
