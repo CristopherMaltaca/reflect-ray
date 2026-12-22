@@ -1,6 +1,11 @@
 //! Process-neutral command, event, and pixel-buffer contracts.
+mod transport;
 use scene_graph::contracts::{CameraId, SceneId};
 use serde::{Deserialize, Serialize};
+pub use transport::{
+    bind_loopback, connect_loopback, read_message, write_message, TransportMessage,
+    MAX_FRAME_PAYLOAD_BYTES, MAX_WIRE_MESSAGE_BYTES,
+};
 
 /// Increment when the serialized command/event schema changes incompatibly.
 pub const PROTOCOL_VERSION: u16 = 1;
