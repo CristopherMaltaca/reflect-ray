@@ -6,6 +6,46 @@ pub trait DenoiserBackend: Send + Sync {
     fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]>;
 }
 pub use DenoiserBackend as Denoiser;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DenoiseError(pub String);
+
+/// Validates AOV shape and returns an owned denoised beauty buffer.
+pub trait CheckedDenoiser: Send + Sync {
+    fn denoise_checked(&self, input: &Aovs) -> Result<Vec<[f32; 4]>, DenoiseError>;
+}
+
+/// Deterministic CPU mock that passes the beauty buffer through unchanged.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MockDenoiser;
+
+impl CheckedDenoiser for MockDenoiser {
+    fn denoise_checked(&self, input: &Aovs) -> Result<Vec<[f32; 4]>, DenoiseError> {
+        let count = (input.width as usize)
+            .checked_mul(input.height as usize)
+            .ok_or_else(|| DenoiseError("dimensões excedem o espaço de endereçamento".into()))?;
+        if count == 0
+            || input.beauty.len() != count
+            || input.albedo.len() != count
+            || input.normal.len() != count
+        {
+            return Err(DenoiseError(
+                "dimensões e comprimentos dos AOVs incompatíveis".into(),
+            ));
+        }
+        if input.beauty.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(DenoiseError("Beauty contém valor não finito".into()));
+        }
+        Ok(input.beauty.clone())
+    }
+}
+
+impl DenoiserBackend for MockDenoiser {
+    fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]> {
+        self.denoise_checked(input).unwrap_or_default()
+    }
+}
+
 pub struct Bilateral;
 impl DenoiserBackend for Bilateral {
     fn denoise(&self, input: &Aovs) -> Vec<[f32; 4]> {
@@ -42,6 +82,7 @@ impl DenoiserBackend for Bilateral {
             .collect()
     }
 }
+
 pub fn display_image(hdr: &[[f32; 4]], w: u32, h: u32, exposure: f32) -> image::RgbaImage {
     let mut out = image::RgbaImage::new(w, h);
     for (p, c) in out.pixels_mut().zip(hdr) {
@@ -52,4 +93,37 @@ pub fn display_image(hdr: &[[f32; 4]], w: u32, h: u32, exposure: f32) -> image::
         p[3] = 255;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn aovs() -> Aovs {
+        Aovs {
+            width: 2,
+            height: 1,
+            beauty: vec![[0.2, 0.3, 0.4, 1.0]; 2],
+            albedo: vec![[0.5; 4]; 2],
+            normal: vec![[0.0, 0.0, 1.0, 1.0]; 2],
+        }
+    }
+    #[test]
+    fn passthrough_is_deterministic_and_preserves_size() {
+        let a = aovs();
+        let d = MockDenoiser;
+        assert_eq!(
+            d.denoise_checked(&a).unwrap(),
+            d.denoise_checked(&a).unwrap()
+        );
+        assert_eq!(d.denoise(&a).len(), 2);
+    }
+    #[test]
+    fn rejects_bad_lengths_and_non_finite_beauty() {
+        let mut a = aovs();
+        a.albedo.pop();
+        assert!(MockDenoiser.denoise_checked(&a).is_err());
+        let mut a = aovs();
+        a.beauty[0][0] = f32::NAN;
+        assert!(MockDenoiser.denoise_checked(&a).is_err());
+    }
 }
