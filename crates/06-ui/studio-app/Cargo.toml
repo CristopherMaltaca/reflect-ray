@@ -5,7 +5,7 @@ edition.workspace = true
 [features]
 default = ["desktop"]
 desktop = ["dep:gpui", "dep:gpui_platform", "dep:futures-channel", "dep:futures-util", "dep:protocol"]
-native-viewport-poc = ["dep:gpui", "dep:gpui_platform", "dep:glam"]
+native-viewport-poc = ["dep:gpui", "dep:gpui_platform", "dep:glam", "dep:wgpu", "dep:pollster", "dep:bytemuck", "dep:futures-channel", "dep:futures-util"]
 [dependencies]
 scene-graph = { path = "../../01-core/scene-graph" }
 protocol = { path = "../../01-core/protocol", optional = true }
@@ -14,6 +14,9 @@ gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "a923622
 futures-channel = { version = "0.3", optional = true }
 futures-util = { version = "0.3", optional = true }
 glam = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
+bytemuck = { workspace = true, optional = true }
 
 [dev-dependencies]
 futures-executor = "0.3"

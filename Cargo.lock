@@ -4977,14 +4977,17 @@ dependencies = [
 name = "studio-app"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "futures-channel",
  "futures-executor",
  "futures-util",
  "glam",
  "gpui",
  "gpui_platform",
+ "pollster 0.3.0",
  "protocol",
  "scene-graph",
+ "wgpu 0.19.4",
 ]
 
 [[package]]
