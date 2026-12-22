@@ -1,4 +1,5 @@
 //! Runtime pipeline primitives for explicit scene registration and render jobs.
+mod server;
 use denoiser::{CheckedDenoiser, MockDenoiser};
 use path_tracer::{
     CancellationToken, ControlledRenderError, EngineProgress, MockRenderer as EngineMockRenderer,
@@ -8,6 +9,7 @@ use protocol::{
     RendererBackend,
 };
 use scene_graph::{contracts::SceneId, Scene};
+pub use server::LocalRenderServer;
 use std::{
     collections::HashMap,
     sync::{mpsc, Arc, Mutex, RwLock},
