@@ -4977,6 +4977,8 @@ name = "studio-app"
 version = "0.1.0"
 dependencies = [
  "futures-channel",
+ "futures-executor",
+ "futures-util",
  "gpui",
  "gpui_platform",
  "protocol",
