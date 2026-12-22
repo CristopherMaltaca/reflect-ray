@@ -201,14 +201,16 @@ impl RenderIpc for MockIpcClient {
                     self.events.push_back(RenderEvent::Accepted {
                         render_id: id.clone(),
                     });
-                    self.events.push_back(RenderEvent::Progress {
-                        render_id: id.clone(),
-                        progress: protocol::RenderProgress {
-                            fraction: 0.5,
-                            completed_units: 1,
-                            total_units: 2,
-                        },
-                    });
+                    for (fraction, completed_units) in [(0.25, 1), (0.5, 2), (0.75, 3)] {
+                        self.events.push_back(RenderEvent::Progress {
+                            render_id: id.clone(),
+                            progress: protocol::RenderProgress {
+                                fraction,
+                                completed_units,
+                                total_units: 4,
+                            },
+                        });
+                    }
                     self.events.push_back(RenderEvent::Completed {
                         render_id: id.clone(),
                     });
@@ -297,10 +299,12 @@ mod tests {
             client.poll_next().unwrap(),
             Some(RenderEvent::Accepted { .. })
         ));
-        assert!(matches!(
-            client.poll_next().unwrap(),
-            Some(RenderEvent::Progress { .. })
-        ));
+        for expected in [0.25, 0.5, 0.75] {
+            let Some(RenderEvent::Progress { progress, .. }) = client.poll_next().unwrap() else {
+                panic!("expected progress event");
+            };
+            assert_eq!(progress.fraction, expected);
+        }
         assert!(matches!(
             client.poll_next().unwrap(),
             Some(RenderEvent::Completed { .. })
@@ -339,7 +343,7 @@ mod tests {
         assert!(
             matches!(client.poll_next().unwrap(), Some(RenderEvent::Accepted { render_id }) if render_id.0 == "render-new")
         );
-        assert_eq!(client.stale_event_count(), 3);
+        assert_eq!(client.stale_event_count(), 5);
     }
 
     #[test]
@@ -349,6 +353,14 @@ mod tests {
         assert!(matches!(
             client.poll_next().unwrap(),
             Some(RenderEvent::Accepted { .. })
+        ));
+        assert!(matches!(
+            client.poll_next().unwrap(),
+            Some(RenderEvent::Progress { .. })
+        ));
+        assert!(matches!(
+            client.poll_next().unwrap(),
+            Some(RenderEvent::Progress { .. })
         ));
         assert!(matches!(
             client.poll_next().unwrap(),
@@ -387,10 +399,35 @@ mod tests {
         ));
         assert!(matches!(
             client.poll_next().unwrap(),
+            Some(RenderEvent::Progress { .. })
+        ));
+        assert!(matches!(
+            client.poll_next().unwrap(),
+            Some(RenderEvent::Progress { .. })
+        ));
+        assert!(matches!(
+            client.poll_next().unwrap(),
             Some(RenderEvent::Completed { .. })
         ));
         assert!(
             matches!(client.poll_next().unwrap(), Some(RenderEvent::Status { request_id: received, .. }) if received == request_id)
         );
+    }
+
+    #[test]
+    fn progress_boundaries_are_valid_and_out_of_range_values_are_rejected() {
+        let event = |fraction| RenderEvent::Progress {
+            render_id: RenderId("render-1".into()),
+            progress: RenderProgress {
+                fraction,
+                completed_units: 0,
+                total_units: 1,
+            },
+        };
+        assert!(validate_event(&event(0.0)).is_ok());
+        assert!(validate_event(&event(1.0)).is_ok());
+        assert!(validate_event(&event(-0.01)).is_err());
+        assert!(validate_event(&event(1.01)).is_err());
+        assert!(validate_event(&event(f32::INFINITY)).is_err());
     }
 }

@@ -337,7 +337,11 @@ mod tests {
         assert_eq!(state.render.status, RenderStatus::Preparing);
         assert!(state.poll_one().unwrap()); // First progress event.
         assert_eq!(state.render.status, RenderStatus::Rendering);
+        assert_eq!(state.render.progress.unwrap().fraction, 0.25);
+        assert!(state.poll_one().unwrap()); // Second progress event.
         assert_eq!(state.render.progress.unwrap().fraction, 0.5);
+        assert!(state.poll_one().unwrap()); // Third progress event.
+        assert_eq!(state.render.progress.unwrap().fraction, 0.75);
         assert!(state.poll_one().unwrap()); // Completed.
         assert_eq!(state.render.status, RenderStatus::Completed);
     }
@@ -392,7 +396,7 @@ mod tests {
         assert!(state.poll_one().unwrap());
         assert_eq!(state.render.render_id.as_ref().unwrap().0, "render-new");
         assert_eq!(state.render.status, RenderStatus::Preparing);
-        assert_eq!(state.stale_event_count(), 3);
+        assert_eq!(state.stale_event_count(), 5);
     }
 
     #[test]
@@ -486,5 +490,39 @@ mod tests {
         assert_eq!(fitted.height, 450.0);
         assert!((fitted.width / fitted.height - 16.0 / 9.0).abs() < f32::EPSILON);
         assert!(fit_image_size(0, 10, 800.0, 700.0).is_none());
+    }
+
+    #[test]
+    fn late_progress_does_not_restart_cancelled_or_failed_sessions() {
+        let late_progress = |id: &str| RenderEvent::Progress {
+            render_id: RenderId(id.into()),
+            progress: RenderProgress {
+                fraction: 1.0,
+                completed_units: 4,
+                total_units: 4,
+            },
+        };
+
+        let mut cancelled = ProjectState::default();
+        cancelled.start_render(request("render-cancelled")).unwrap();
+        cancelled.cancel_render().unwrap();
+        cancelled.pump_all().unwrap();
+        cancelled
+            .mock_mut()
+            .inject_event(late_progress("render-cancelled"));
+        cancelled.poll_one().unwrap();
+        assert_eq!(cancelled.render.status, RenderStatus::Cancelled);
+        assert!(cancelled.render.progress.is_none());
+
+        let mut failed = ProjectState::default();
+        failed.mock_mut().fail_next_render();
+        failed.start_render(request("render-failed")).unwrap();
+        failed.pump_all().unwrap();
+        failed
+            .mock_mut()
+            .inject_event(late_progress("render-failed"));
+        failed.poll_one().unwrap();
+        assert_eq!(failed.render.status, RenderStatus::Failed);
+        assert!(failed.render.progress.is_none());
     }
 }

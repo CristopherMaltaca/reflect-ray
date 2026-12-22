@@ -3,7 +3,7 @@ use gpui::{
     div, img, prelude::*, px, relative, rgb, size, App, Bounds, Context, ImageFrame, ImageSource,
     Render, RenderImage, Window, WindowBounds, WindowOptions,
 };
-use protocol::{RenderId, RenderRequest, RenderSettings};
+use protocol::{RenderId, RenderRequest, RenderSettings, RenderStatus};
 use scene_graph::contracts::{CameraId, SceneId};
 use std::{sync::Arc, time::Duration};
 
@@ -132,12 +132,23 @@ impl Render for StudioView {
                 .hover(|style| style.bg(rgb(0x414b59)))
                 .child(label)
         };
-        let progress = self
-            .state
-            .render
-            .progress
-            .map(|value| format!("{:.0}%", value.fraction * 100.0))
-            .unwrap_or_else(|| "—".into());
+        let render_status = self.state.render.status;
+        let status_label = match render_status {
+            RenderStatus::Idle => "Pronto para renderizar",
+            RenderStatus::Preparing => "Preparando renderização…",
+            RenderStatus::Rendering => "Renderizando",
+            RenderStatus::Denoising => "Removendo ruído",
+            RenderStatus::Upscaling => "Aumentando resolução",
+            RenderStatus::Completed => "Render concluído",
+            RenderStatus::Cancelled => "Render cancelado",
+            RenderStatus::Failed => "Falha na renderização",
+        };
+        let progress_fraction = match render_status {
+            RenderStatus::Rendering | RenderStatus::Denoising | RenderStatus::Upscaling => {
+                self.state.render.progress.map(|progress| progress.fraction)
+            }
+            _ => None,
+        };
         let error = self.state.render.error.clone().unwrap_or_default();
         let image_error = self.state.render.image_error.clone().unwrap_or_default();
         let viewport = window.viewport_size();
@@ -214,10 +225,32 @@ impl Render for StudioView {
                             },
                         )),
                     )
-                    .child(format!(
-                        "Estado: {:?} · Progresso: {progress}",
-                        self.state.render.status
-                    ))
+                    .child(status_label)
+                    .child(if let Some(fraction) = progress_fraction {
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(relative(0.72))
+                                    .h(px(8.0))
+                                    .rounded_md()
+                                    .bg(rgb(0x3b414b))
+                                    .child(
+                                        div()
+                                            .w(relative(fraction))
+                                            .h_full()
+                                            .rounded_md()
+                                            .bg(rgb(0x5ba8e5)),
+                                    ),
+                            )
+                            .child(format!("{:.0}%", fraction * 100.0))
+                            .into_any_element()
+                    } else {
+                        div().into_any_element()
+                    })
                     .child(error)
                     .child(image_error)
                     .child(self.message.clone()),
